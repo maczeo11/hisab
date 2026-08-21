@@ -14,7 +14,7 @@
   *{box-sizing:border-box}
   html{font-size:13px}
   body{margin:0;background:var(--paper);color:var(--ink);font-family:'JetBrains Mono',monospace;line-height:1.45}
-  .desk{max-width:1280px;margin:0 auto;padding:12px 14px 80px}
+  .desk{max-width:1280px;margin:0 auto;padding:12px 14px 14px}
   header{border:3px solid var(--ink);background:#fff;padding:12px 14px;display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap}
   .brand{font-family:'Space Grotesk',sans-serif;font-weight:700;font-size:22px;letter-spacing:-.02em;line-height:1}
   .brand small{font-family:'JetBrains Mono',monospace;font-size:10px;font-weight:600;letter-spacing:.08em;color:var(--muted);display:block;margin-top:2px}
@@ -61,9 +61,7 @@
   .chip.s{background:var(--accent2);color:#fff}
   .chip.l{background:#fff}
   .ledgerLine{display:flex;gap:8px;align-items:center;padding:7px 8px;border:2px solid var(--ink);background:#fff;font-size:11px;margin-bottom:6px}
-  .videoBar{position:fixed;left:0;right:0;bottom:0;background:var(--ink);color:#fff;padding:8px 10px;display:flex;gap:10px;align-items:center;font-size:11px;z-index:20;border-top:3px solid var(--accent)}
-  .progress{flex:1;height:8px;background:#222;border:1px solid #444;overflow:hidden}
-  .progress>div{height:100%;background:var(--accent)}
+  /* videoBar removed */
   .toast{position:fixed;top:10px;right:10px;z-index:30;max-width:360px}
   .toastItem{background:var(--ink);border:2px solid #fff;color:#fff;padding:8px 10px;margin-bottom:6px;font-size:11px}
   .heroNote{border:2px dashed var(--ink);padding:8px;background:#fffff0;font-size:11px}
@@ -74,7 +72,7 @@
 <div id="root"></div>
 </div>
 <script type="text/babel">
-const {useState,useEffect,useCallback,useMemo,useRef} = React;
+const {useState,useEffect,useCallback,useMemo} = React;
 const base = location.origin;
 const rid = () => 'E'+(typeof crypto!=='undefined' && crypto.randomUUID ? crypto.randomUUID().slice(0,6).toUpperCase() : Math.random().toString(36).slice(2,7).toUpperCase());
 const nowISO = () => new Date().toISOString();
@@ -148,28 +146,7 @@ function SettlementBar({settlement}){
   );
 }
 
-function VideoBar({active}){
-  const [sec,setSec]=useState(0);
-  const [running,setRunning]=useState(false);
-  const ref=useRef(null);
-  useEffect(()=>{
-    if(!running) return;
-    ref.current=setInterval(()=> setSec(s=> Math.min(300,s+1)),1000);
-    return ()=>clearInterval(ref.current);
-  },[running]);
-  useEffect(()=>{ if(active) setRunning(true); },[active]);
-  const fmt=(s)=> `${String(Math.floor(s/60)).padStart(2,'0')}:${String(s%60).padStart(2,'0')}`;
-  return (
-    <div className="videoBar">
-      <span>REC 5:00</span>
-      <button onClick={()=>setRunning(v=>!v)} style={{padding:'3px 7px',fontSize:10,background: running? 'var(--accent)':'var(--ink)',color:'#fff'}}>{running? "PAUSE":"TIMER"}</button>
-      <button onClick={()=>{setSec(0); setRunning(false);}} style={{padding:'3px 7px',fontSize:10,background:'#fff',color:'var(--ink)'}} className="secondary">RESET</button>
-      <span>{fmt(sec)} / 05:00</span>
-      <div className="progress"><div style={{width:(sec/300*100)+"%"}}></div></div>
-      <span>{sec<35?"HOOK": sec<75?"BUILD": sec<120?"MAP": sec<175?"CLEAN": sec<225?"REVIEW": sec<275?"BREAK": "OUTCOME"}</span>
-    </div>
-  );
-}
+/* VideoBar removed */
 
 function App(){
   const health=useHealth();
@@ -405,7 +382,6 @@ function App(){
         <span>We did not build K8s/streaming/ten services. One Go + Postgres ledger.</span><span><code>POST /events</code> <code>GET /timeline</code> <code>GET /exceptions</code> <code>POST /reconcile</code> <code>POST /investigate</code> <code>GET /metrics</code> <code>GET /health</code></span>
       </div>
 
-      <VideoBar active={busyDemo!==null} />
     </div>
   );
 }

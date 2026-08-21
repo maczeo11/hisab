@@ -17,7 +17,7 @@
   /* CRT scanlines + flicker */
   body::before{content:"";position:fixed;inset:0;background:repeating-linear-gradient(0deg, rgba(0,0,0,.15) 0 1px, transparent 1px 3px);pointer-events:none;z-index:5}
   body::after{content:"";position:fixed;inset:0;background:radial-gradient(ellipse at center, transparent 60%, rgba(0,0,0,.4) 100%);pointer-events:none;z-index:6}
-  .desk{max-width:1280px;margin:0 auto;padding:12px 14px 80px;position:relative}
+  .desk{max-width:1280px;margin:0 auto;padding:12px 14px 14px;position:relative}
   /* bezel */
   .crt{border:2px solid #1a3a1a;border-radius:14px;padding:10px;background:linear-gradient(180deg, #0f1a0f 0%, #0a0f0a 100%);box-shadow:0 0 30px rgba(51,255,51,.08), inset 0 0 20px rgba(0,0,0,.6)}
   header.term{border:1px solid var(--line);background:var(--bg2);padding:10px 12px;margin-bottom:12px;position:relative}
@@ -71,9 +71,7 @@
   .ledgerLine{display:flex;gap:8px;align-items:center;padding:6px 8px;border:1px solid var(--line);background:rgba(0,17,0,.3);font-size:11px;margin-bottom:6px}
   .cursor::after{content:"█";animation:blink 1s step-end infinite;margin-left:2px}
   @keyframes blink{50%{opacity:0}}
-  .videoBar{position:fixed;left:0;right:0;bottom:0;background:#001100;border-top:1px solid var(--phosphor);color:var(--phosphor);padding:7px 10px;display:flex;gap:10px;align-items:center;font-size:11px;z-index:20}
-  .progress{flex:1;height:6px;background:#0f2a0f;border:1px solid var(--line);overflow:hidden}
-  .progress>div{height:100%;background:var(--phosphor);box-shadow:0 0 6px var(--phosphor)}
+  /* videoBar removed */
   .toast{position:fixed;top:10px;right:10px;z-index:30;max-width:360px}
   .toastItem{background:#001100;border:1px solid var(--phosphor);color:var(--phosphor);padding:8px 10px;margin-bottom:6px;font-size:11px;box-shadow:0 0 12px rgba(51,255,51,.2)}
   .scan{animation:flicker .15s infinite alternate}
@@ -85,7 +83,7 @@
 <div id="root"></div>
 </div>
 <script type="text/babel">
-const {useState,useEffect,useCallback,useMemo,useRef} = React;
+const {useState,useEffect,useCallback,useMemo} = React;
 const base = location.origin;
 const rid = () => 'E'+(typeof crypto!=='undefined' && crypto.randomUUID ? crypto.randomUUID().slice(0,6).toUpperCase() : Math.random().toString(36).slice(2,7).toUpperCase());
 const nowISO = () => new Date().toISOString();
@@ -159,28 +157,7 @@ function SettlementBar({settlement}){
   );
 }
 
-function VideoBar({active}){
-  const [sec,setSec]=useState(0);
-  const [running,setRunning]=useState(false);
-  const ref=useRef(null);
-  useEffect(()=>{
-    if(!running) return;
-    ref.current=setInterval(()=> setSec(s=> Math.min(300,s+1)),1000);
-    return ()=>clearInterval(ref.current);
-  },[running]);
-  useEffect(()=>{ if(active) setRunning(true); },[active]);
-  const fmt=(s)=> `${String(Math.floor(s/60)).padStart(2,'0')}:${String(s%60).padStart(2,'0')}`;
-  return (
-    <div className="videoBar">
-      <span>▶ REC 5:00</span>
-      <button onClick={()=>setRunning(v=>!v)} style={{padding:'3px 7px',fontSize:10}}>{running? "⏸ PAUSE":"▶ TIMER"}</button>
-      <button onClick={()=>{setSec(0); setRunning(false);}} style={{padding:'3px 7px',fontSize:10,background:'#0f2a0f'}} className="secondary">RESET</button>
-      <span>{fmt(sec)} / 05:00</span>
-      <div className="progress"><div style={{width:(sec/300*100)+"%"}}></div></div>
-      <span style={{color:'#86efac'}}>{sec<35?"HOOK": sec<75?"BUILD": sec<120?"MAP": sec<175?"CLEAN": sec<225?"REVIEW": sec<275?"BREAK": "OUTCOME"}</span>
-    </div>
-  );
-}
+/* VideoBar removed */
 
 function App(){
   const health=useHealth();
@@ -429,7 +406,6 @@ function App(){
         <span>We did not build K8s/streaming/ten services. One Go + Postgres ledger. Streaming behind <code>bus</code> profile. Model never writes ledger.</span><span><code>POST /events</code> <code>GET /payments/:id/timeline</code> <code>GET /exceptions</code> <code>POST /reconcile/:id</code> <code>POST /exceptions/:id/investigate</code> <code>POST /exceptions/:id/resolve</code> <code>GET /metrics</code> <code>GET /health</code></span>
       </div>
 
-      <VideoBar active={busyDemo!==null} />
     </div>
   );
 }
