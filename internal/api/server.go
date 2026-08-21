@@ -64,8 +64,12 @@ func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	// try multiple locations (when running via go test, cwd is internal/api)
-	for _, p := range []string{"web/index.html", "../../web/index.html", "./web/index.html"} {
+	// try multiple locations (local, go test, docker)
+	for _, p := range []string{"web/index.html", "../../web/index.html", "./web/index.html", "/web/index.html", "/app/web/index.html"} {
+		if _, err := http.Dir("/").Open(p[1:]); err == nil { // absolute
+			http.ServeFile(w, r, p)
+			return
+		}
 		if _, err := http.Dir(".").Open(p); err == nil {
 			http.ServeFile(w, r, p)
 			return
