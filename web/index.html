@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Hisab — Payment State Controller</title>
+<style>
+  body{font-family:system-ui,Arial,sans-serif;max-width:960px;margin:32px auto;padding:0 16px;line-height:1.5}
+  header{border-bottom:1px solid #ddd;padding-bottom:12px;margin-bottom:20px}
+  .pill{display:inline-block;background:#111;color:#fff;padding:4px 8px;border-radius:999px;font-size:12px}
+  table{width:100%;border-collapse:collapse;margin-top:12px}
+  th,td{border:1px solid #ddd;padding:8px;text-align:left;font-size:14px}
+  th{background:#f6f6f6}
+  button{padding:8px 12px;border:1px solid #111;background:#111;color:#fff;cursor:pointer}
+  button:disabled{opacity:.5}
+  pre{background:#f6f6f6;padding:12px;overflow:auto;font-size:13px}
+  .grid{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+  @media(max-width:700px){.grid{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<header>
+  <span class="pill">Track 04 — AI Finance Controller</span>
+  <h1>Hisab — Where did the ₹1,000 go?</h1>
+  <p>Gateway says SUCCESS. Merchant says CAPTURED. Settlement says 0. Controller finds the gap and proves it with evidence. AI investigates, never decides money.</p>
+</header>
+
+<div class="grid">
+  <section>
+    <h3>Timeline</h3>
+    <div>
+      <input id="pid" placeholder="payment id e.g. PAY-1001" style="padding:8px;width:60%" />
+      <button onclick="loadTimeline()">Load</button>
+    </div>
+    <pre id="timeline">GET /payments/:id/timeline</pre>
+  </section>
+  <section>
+    <h3>Exceptions</h3>
+    <button onclick="loadExceptions()">Refresh</button>
+    <table>
+      <thead><tr><th>payment</th><th>type</th><th>impact</th><th>action</th></tr></thead>
+      <tbody id="exc"><tr><td colspan="4">no data yet</td></tr></tbody>
+    </table>
+  </section>
+</div>
+
+<section style="margin-top:20px">
+  <h3>Investigation</h3>
+  <pre id="investigation">POST /exceptions/:id/investigate → grounded report with E/B/L ids</pre>
+</section>
+
+<section style="margin-top:20px;color:#555">
+  <h4>What we deliberately didn't build</h4>
+  <p>No K8s, no Flink, no 10 microservices. One Go service + Postgres. Redpanda only after core is green. AI cannot write to payments.</p>
+</section>
+
+<script>
+const base = location.origin;
+async function loadTimeline(){
+  const id = document.getElementById('pid').value || 'PAY-1001';
+  const r = await fetch(`${base}/payments/${id}/timeline`);
+  document.getElementById('timeline').textContent = await r.text();
+}
+async function loadExceptions(){
+  // placeholder until API lists exceptions
+  document.getElementById('exc').innerHTML = '<tr><td>PAY-1002</td><td>MISSING_SETTLEMENT</td><td>₹1,000</td><td><button onclick="investigate(\'PAY-1002\')">Investigate</button></td></tr>';
+}
+async function investigate(id){
+  const r = await fetch(`${base}/exceptions/${id}/investigate`, {method:'POST'});
+  document.getElementById('investigation').textContent = await r.text();
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,34 @@
+# local agent notes - do not publish
+AGENTS.md
+
+# env and secrets
+.env
+.env.local
+*.env
+
+# build
+bin/
+dist/
+*.exe
+*.out
+
+# go
+vendor/
+
+# db data
+pgdata/
+redpanda-data/
+
+# ide
+.vscode/
+.idea/
+*.swp
+*.swo
+.DS_Store
+Thumbs.db
+
+# logs
+*.log
+
+# original research doc - keep local, not for submission
+AI Fintech Challenge — Non-Generic Project Ideas & 3c2ff153f2f4818aac36edd1dda53db6.md
