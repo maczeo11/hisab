@@ -36,7 +36,7 @@ func (m *MockInvestigator) Investigate(_ context.Context, b EvidenceBundle) (Inv
 			CanAutoResolve: false,
 		}, nil
 	}
-	// missing settlement: no B ids but has E ids and status CAPTURED-like
+	// missing settlement: no S ids but has E ids
 	if len(b.Settlements) == 0 && len(b.Events) > 0 {
 		evidence := b.Events
 		if len(evidence) > 3 {
@@ -45,21 +45,21 @@ func (m *MockInvestigator) Investigate(_ context.Context, b EvidenceBundle) (Inv
 		return Investigation{
 			Finding:          "MISSING_SETTLEMENT",
 			FinancialImpact:  100000,
-			LikelyCause:      "settlement record missing for captured payment — bahi khata shows antar ₹1000, panna B missing",
+			LikelyCause:      "settlement receipt missing for captured payment — ledger variance ₹1000, receipt S missing",
 			Evidence:         evidence,
-			RecommendedAction: "check settlement batch B42 and ledger pothi L — reconcile or raise manual settlement",
+			RecommendedAction: "check settlement receipt S and ledger page L — reconcile or raise manual settlement",
 			Confidence:       "HIGH",
 			CanAutoResolve:   false,
 		}, nil
 	}
-	// mismatch: has B id
+	// mismatch: has S id
 	if len(b.Settlements) > 0 {
 		return Investigation{
 			Finding:          "AMOUNT_MISMATCH",
 			FinancialImpact:  100000,
-			LikelyCause:      "settlement amount drift — expected ₹1000 vs actual ₹0, bahi khata ledger mismatch",
+			LikelyCause:      "settlement amount variance — expected ₹1000 vs actual ₹0, ledger folio mismatch",
 			Evidence:         b.Settlements,
-			RecommendedAction: "verify settlement parchi and ledger entries L, correct actual_amount or re-batch",
+			RecommendedAction: "verify settlement receipt and ledger entries L, correct actual_amount or re-batch",
 			Confidence:       "HIGH",
 			CanAutoResolve:   false,
 		}, nil

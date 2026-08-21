@@ -42,6 +42,8 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+    env_file:
+      - .env
     environment:
       DATABASE_URL: postgres://hisab:hisab@postgres:5432/hisab?sslmode=disable
       PORT: 8080

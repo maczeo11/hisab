@@ -55,7 +55,7 @@ func TestLLMInvestigator_GroundedAndFallback(t *testing.T) {
 }
 
 func TestLLMInvestigator_FallbackOnBadEvidence(t *testing.T) {
-	// server returns evidence id not in bundle -> should downgrade to INSUFFICIENT_EVIDENCE via fallback
+	// server returns evidence id not in bundle -> should fallback to mock (grounded) -> MISSING_SETTLEMENT
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		inv := Investigation{Finding: "x", Evidence: []string{"E-BAD"}, Confidence: "HIGH"}
 		b, _ := json.Marshal(inv)
@@ -71,7 +71,11 @@ func TestLLMInvestigator_FallbackOnBadEvidence(t *testing.T) {
 
 	llm, _ := NewLLMFromEnv()
 	inv, _ := llm.Investigate(context.Background(), EvidenceBundle{Events: []string{"E1"}})
-	if inv.Finding != "INSUFFICIENT_EVIDENCE" {
-		t.Fatalf("expected insufficient on bad grounding, got %q evidence %v", inv.Finding, inv.Evidence)
+	// fallback to mock returns MISSING_SETTLEMENT (grounded on E1)
+	if inv.Finding != "MISSING_SETTLEMENT" {
+		t.Fatalf("expected MISSING_SETTLEMENT on bad grounding fallback, got %q evidence %v", inv.Finding, inv.Evidence)
+	}
+	if inv.Evidence[0] != "E1" {
+		t.Fatalf("expected fallback evidence E1, got %v", inv.Evidence)
 	}
 }

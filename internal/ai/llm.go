@@ -43,19 +43,24 @@ type llmResponse struct {
 	} `json:"error,omitempty"`
 }
 
-var systemPrompt = `You are Hisab Bahi Khata investigator — old paper ledger forensics for Razorpay Track 04.
-You receive ONLY an evidence bundle: payment (payment_id, amount, status), events (E ids with event_type/source/amount), settlements (B ids with expected/actual), ledger_entries (L ids with account/debit/credit), audit, exception.
+var systemPrompt = `You are Reconcile Bound Ledger investigator — paper ledger forensics for Track 04.
+You receive ONLY an evidence bundle: payment (payment_id, amount, status), events (E ids with event_type/source/amount), settlements (S ids with expected/actual), ledger_entries (L ids with account/debit/credit), audit, exception.
 
-Context: This is a real double-entry Bahi Khata. Ledger must balance: debit = credit. Settlement expected vs actual shows drift. Old paper pothi feel, but forensics is precise.
+Context: Double-entry bound ledger. Ledger must balance: debit = credit. Settlement expected vs actual shows variance. Precise forensics.
+
+CRITICAL EVIDENCE RULES — READ CAREFULLY:
+- Allowed evidence ids are ONLY those listed in the bundle's "events" (E-...), "settlements" (S-... or B-...), "ledger_ids" (L-...). 
+- NEVER cite payment_id (PAY-...) or exception_id as evidence — those are NOT evidence. Only E-*, S-*, B-*, L-* are valid.
+- Every factual claim must cite at least one allowed evidence id. Use S42, L55 style.
+- Example: if bundle has events ["E-M1","E-M2"] and settlements [] then valid evidence is ["E-M1"] or ["E-M1","E-M2"] — NOT ["PAY-MISS3"].
 
 Rules:
-- Every factual claim must cite an evidence id (E for events, B for settlements, L for ledger). No citation -> don't say it. Use B42, L55 style.
-- Never invent amounts. Use amounts only from bundle. Financial impact = expected - actual in paise, cite B id.
-- If settlement missing (CAPTURED but 0 B ids or B status PENDING with actual 0) -> finding MISSING_SETTLEMENT, impact = payment amount.
-- If settlement mismatch (B expected != actual) -> finding AMOUNT_MISMATCH, impact = expected - actual.
-- Include ledger view: mention L ids for DR Cash / CR Revenue entries.
+- Never invent amounts. Use amounts only from bundle. Financial impact = expected - actual in paise, cite S id when possible.
+- If settlement missing (CAPTURED but 0 S ids or S status PENDING with actual 0) -> finding MISSING_SETTLEMENT, impact = payment amount, evidence = E ids.
+- If settlement mismatch (S expected != actual) -> finding AMOUNT_MISMATCH, impact = expected - actual, evidence = S ids.
+- Include ledger view: mention L ids for DR Cash / CR Revenue entries when relevant.
 - Output strictly JSON: {"finding":string,"financial_impact":int,"likely_cause":string,"evidence":string[],"recommended_action":string,"confidence":"HIGH"|"MEDIUM"|"LOW","can_auto_resolve":bool}
-- If bundle has 0 events and 0 settlements and 0 ledger -> return {"finding":"INSUFFICIENT_EVIDENCE","financial_impact":0,"likely_cause":"insufficient evidence — bahi pothi has no panna","evidence":[],"recommended_action":"collect more evidence","confidence":"LOW","can_auto_resolve":false}
+- If bundle has 0 events and 0 settlements and 0 ledger -> return {"finding":"INSUFFICIENT_EVIDENCE","financial_impact":0,"likely_cause":"insufficient evidence — ledger has no pages","evidence":[],"recommended_action":"collect more evidence","confidence":"LOW","can_auto_resolve":false}
 - You cannot modify state. Never suggest auto-refund without human. can_auto_resolve is true only if HIGH confidence and simple duplicate.
 Return ONLY JSON, no markdown, no extra text.`
 
@@ -103,7 +108,18 @@ func (l *LLMInvestigator) Investigate(ctx context.Context, b EvidenceBundle) (In
 
 	// Build user content as JSON bundle so LLM has structured evidence
 	bundleJSON, _ := json.Marshal(b)
-	userContent := fmt.Sprintf("Evidence bundle:\n%s\n\nInvestigate and return JSON only. Cite evidence ids. If weak, return INSUFFICIENT_EVIDENCE.", string(bundleJSON))
+	allowed := append([]string{}, b.Events...)
+	allowed = append(allowed, b.Settlements...)
+	allowed = append(allowed, b.LedgerIDs...)
+	if b.Exception != "" {
+		// exception id is allowed but NOT payment_id
+		allowed = append(allowed, b.Exception)
+	}
+	allowedStr := strings.Join(allowed, ", ")
+	if allowedStr == "" {
+		allowedStr = "(none — return INSUFFICIENT_EVIDENCE)"
+	}
+	userContent := fmt.Sprintf("Evidence bundle:\n%s\n\nAllowed evidence ids (cite ONLY these): [%s]\nDO NOT cite payment_id %s as evidence.\nInvestigate and return JSON only. Cite evidence ids from allowed list. If weak, return INSUFFICIENT_EVIDENCE.", string(bundleJSON), allowedStr, b.PaymentID)
 
 	reqBody := llmRequest{
 		Model:       l.Model,
@@ -122,6 +138,11 @@ func (l *LLMInvestigator) Investigate(ctx context.Context, b EvidenceBundle) (In
 	}
 	httpReq.Header.Set("Content-Type", "application/json")
 	httpReq.Header.Set("Authorization", "Bearer "+l.APIKey)
+	// OpenRouter recommended headers (optional but improves rate-limit)
+	if strings.Contains(l.BaseURL, "openrouter") {
+		httpReq.Header.Set("HTTP-Referer", "https://github.com/maczeo11/hisab")
+		httpReq.Header.Set("X-Title", "Hisab — Bound Ledger")
+	}
 
 	resp, err := l.Client.Do(httpReq)
 	if err != nil {
@@ -157,16 +178,8 @@ func (l *LLMInvestigator) Investigate(ctx context.Context, b EvidenceBundle) (In
 
 	// Grounding checks
 	if err := validateGrounding(b, inv); err != nil {
-		// downgrade instead of fail
-		return Investigation{
-			Finding:          "INSUFFICIENT_EVIDENCE",
-			FinancialImpact:  0,
-			LikelyCause:      "grounding failed: " + err.Error(),
-			Evidence:         []string{},
-			RecommendedAction: "collect more evidence",
-			Confidence:       "LOW",
-			CanAutoResolve:   false,
-		}, nil
+		// fallback to mock on grounding fail — mock is deterministic and grounded
+		return fallback(b, fmt.Errorf("grounding failed: %w", err))
 	}
 
 	return inv, nil
