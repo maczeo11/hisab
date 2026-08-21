@@ -1,5 +1,10 @@
 # local agent notes - do not publish
 AGENTS.md
+.agent/
+.docs-private/
+CLAUDE.md
+CURSOR.md
+AGENT_GUIDE.md
 
 # env and secrets
 .env
