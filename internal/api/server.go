@@ -7,12 +7,14 @@ import (
 	"time"
 
 	"hisab/internal/ai"
+	"hisab/internal/reconcile"
 	"hisab/internal/store"
 )
 
 type Server struct {
 	Investigator ai.Investigator
 	Store        *store.Store
+	Reconciler   *reconcile.Worker
 }
 
 func New(inv ai.Investigator, st *store.Store) *Server {
@@ -22,17 +24,55 @@ func New(inv ai.Investigator, st *store.Store) *Server {
 	return &Server{Investigator: inv, Store: st}
 }
 
+func NewWithReconciler(inv ai.Investigator, st *store.Store, rec *reconcile.Worker) *Server {
+	if st == nil {
+		st = &store.Store{}
+	}
+	return &Server{Investigator: inv, Store: st, Reconciler: rec}
+}
+
 func (s *Server) Routes() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /events", s.handlePostEvent)
 	mux.HandleFunc("GET /payments/{id}/timeline", s.handleTimeline)
+	mux.HandleFunc("GET /exceptions", s.handleListExceptions)
+	mux.HandleFunc("GET /exceptions/{id}", s.handleGetException)
 	mux.HandleFunc("POST /exceptions/{id}/investigate", s.handleInvestigate)
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) {
-		w.Write([]byte("ok"))
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(map[string]string{"status": "ok"})
 	})
-	// serve UI
-	mux.Handle("/", http.FileServer(http.Dir("web")))
+	// serve UI static files (handle both / and /web/ for tests)
+	mux.HandleFunc("GET /", s.handleIndex)
+	mux.HandleFunc("GET /index.html", s.handleIndex)
+	mux.HandleFunc("GET /web/", func(w http.ResponseWriter, r *http.Request) {
+		// try web dir relative to repo root or package dir
+		for _, d := range []string{"web", "../../web"} {
+			if _, err := http.Dir(".").Open(d + "/index.html"); err == nil {
+				http.StripPrefix("/web/", http.FileServer(http.Dir(d))).ServeHTTP(w, r)
+				return
+			}
+		}
+		http.NotFound(w, r)
+	})
 	return mux
+}
+
+func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Path != "/" && r.URL.Path != "/index.html" {
+		http.NotFound(w, r)
+		return
+	}
+	// try multiple locations (when running via go test, cwd is internal/api)
+	for _, p := range []string{"web/index.html", "../../web/index.html", "./web/index.html"} {
+		if _, err := http.Dir(".").Open(p); err == nil {
+			http.ServeFile(w, r, p)
+			return
+		}
+	}
+	// fallback: inline minimal
+	w.Header().Set("Content-Type", "text/html")
+	w.Write([]byte("<html>Hisab — see /web/index.html — API is at /health</html>"))
 }
 
 type eventReq struct {
@@ -68,6 +108,10 @@ func (s *Server) handlePostEvent(w http.ResponseWriter, r *http.Request) {
 		ev.Source = "GATEWAY"
 	}
 	code, msg := s.Store.IngestEvent(r.Context(), ev, body)
+	// trigger reconcile on CAPTURED+ events (async, non-blocking)
+	if s.Reconciler != nil && (req.EventType == "CAPTURED" || req.EventType == "SETTLEMENT_PENDING" || req.EventType == "SETTLED") {
+		go s.Reconciler.Reconcile(r.Context(), req.PaymentID)
+	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(code)
 	json.NewEncoder(w).Encode(map[string]string{"status": msg, "event_id": req.EventID})
@@ -84,30 +128,68 @@ func (s *Server) handleTimeline(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(data)
 }
 
+func (s *Server) handleListExceptions(w http.ResponseWriter, r *http.Request) {
+	list, err := s.Store.ListExceptions(r.Context())
+	if err != nil {
+		http.Error(w, err.Error(), 500)
+		return
+	}
+	if list == nil {
+		list = []store.Exception{}
+	}
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(list)
+}
+
+func (s *Server) handleGetException(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	e, err := s.Store.GetException(r.Context(), id)
+	if err != nil {
+		http.Error(w, err.Error(), 404)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(e)
+}
+
 func (s *Server) handleInvestigate(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
-	// fetch timeline as bundle
-	data, err := s.Store.Timeline(r.Context(), id)
 	var bundle ai.EvidenceBundle
-	if err == nil {
-		bundle.PaymentID = id
-		bundle.Exception = id
-		if evs, ok := data["events"].([]map[string]any); ok {
-			for _, ev := range evs {
-				if eid, ok := ev["event_id"].(string); ok {
-					bundle.Events = append(bundle.Events, eid)
-				}
-			}
-		}
-		if sess, ok := data["settlements"].([]map[string]any); ok {
-			for _, ss := range sess {
-				if sid, ok := ss["settlement_id"].(string); ok {
-					bundle.Settlements = append(bundle.Settlements, sid)
+	if exc, err := s.Store.GetException(r.Context(), id); err == nil {
+		bundle.PaymentID = exc.PaymentID
+		bundle.Exception = exc.ExceptionID
+		bundle.Events = exc.EvidenceIDs
+		if data, err := s.Store.Timeline(r.Context(), exc.PaymentID); err == nil {
+			if sess, ok := data["settlements"].([]map[string]any); ok {
+				for _, ss := range sess {
+					if sid, ok := ss["settlement_id"].(string); ok {
+						bundle.Settlements = append(bundle.Settlements, sid)
+					}
 				}
 			}
 		}
 	} else {
-		bundle = ai.EvidenceBundle{PaymentID: id, Events: []string{}}
+		data, err := s.Store.Timeline(r.Context(), id)
+		if err == nil {
+			bundle.PaymentID = id
+			bundle.Exception = id
+			if evs, ok := data["events"].([]map[string]any); ok {
+				for _, ev := range evs {
+					if eid, ok := ev["event_id"].(string); ok {
+						bundle.Events = append(bundle.Events, eid)
+					}
+				}
+			}
+			if sess, ok := data["settlements"].([]map[string]any); ok {
+				for _, ss := range sess {
+					if sid, ok := ss["settlement_id"].(string); ok {
+						bundle.Settlements = append(bundle.Settlements, sid)
+					}
+				}
+			}
+		} else {
+			bundle = ai.EvidenceBundle{PaymentID: id, Events: []string{}}
+		}
 	}
 	inv, _ := s.Investigator.Investigate(r.Context(), bundle)
 	w.Header().Set("Content-Type", "application/json")

@@ -7,12 +7,25 @@ down:
 migrate:
 	docker compose exec postgres psql -U hisab -d hisab -f /migrations/0001_init.sql
 
+migrate-local:
+	psql "$(DATABASE_URL)" -f migrations/0001_init.sql
+
 test:
+	go vet ./...
 	go test ./...
 
 investigate:
-	curl -s -X POST http://localhost:8080/exceptions/PAY-1002/investigate | jq .
+	curl -s -X POST http://localhost:8080/exceptions/PAY-MISS/investigate | jq .
+
+exceptions:
+	curl -s http://localhost:8080/exceptions | jq .
+
+timeline:
+	curl -s http://localhost:8080/payments/PAY-1001/timeline | jq .
 
 inject-fault:
-	@echo "TODO: run 5 fault scenarios (duplicate, missing, out-of-order, timeout, conflict)"
+	powershell -ExecutionPolicy Bypass -File scripts/inject.ps1
+
+health:
+	curl -s http://localhost:8080/health | jq .
 

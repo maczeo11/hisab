@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -19,8 +20,14 @@ import (
 type Store struct {
 	Pool *pgxpool.Pool
 	DSN  string
+	mu   sync.RWMutex
 	// mem fallback when PG not reachable (for tests without docker)
-	mem map[string]*Payment
+	mem        map[string]*Payment
+	memEvents  map[string]map[string]bool // payment_id -> event_id -> seen
+	memHashes  map[string]bool            // payload_hash -> seen
+	memAudit   map[string][]map[string]any
+	memSettle  map[string]*Settlement
+	memExcept  []Exception
 }
 
 type Payment struct {
@@ -71,13 +78,13 @@ func NewFromEnv(ctx context.Context) (*Store, error) {
 	}
 	pool, err := pgxpool.New(ctx, dsn)
 	if err != nil {
-		return &Store{DSN: dsn, mem: make(map[string]*Payment)}, nil
+		return &Store{DSN: dsn, mem: make(map[string]*Payment), memEvents: make(map[string]map[string]bool), memHashes: make(map[string]bool), memAudit: make(map[string][]map[string]any), memSettle: make(map[string]*Settlement)}, nil
 	}
 	if err := pool.Ping(ctx); err != nil {
 		pool.Close()
-		return &Store{DSN: dsn, mem: make(map[string]*Payment)}, nil
+		return &Store{DSN: dsn, mem: make(map[string]*Payment), memEvents: make(map[string]map[string]bool), memHashes: make(map[string]bool), memAudit: make(map[string][]map[string]any), memSettle: make(map[string]*Settlement)}, nil
 	}
-	return &Store{Pool: pool, DSN: dsn}, nil
+	return &Store{Pool: pool, DSN: dsn, mem: make(map[string]*Payment), memEvents: make(map[string]map[string]bool), memHashes: make(map[string]bool), memAudit: make(map[string][]map[string]any), memSettle: make(map[string]*Settlement)}, nil
 }
 
 func PayloadHash(b []byte) string {
@@ -89,8 +96,6 @@ func PayloadHash(b []byte) string {
 func (s *Store) IngestEvent(ctx context.Context, e Event, raw []byte) (int, string) {
 	hash := PayloadHash(raw)
 	e.PayloadHash = hash
-
-	// Try PG path
 	if s.Pool != nil {
 		return s.ingestPG(ctx, e, raw, hash)
 	}
@@ -111,33 +116,35 @@ func (s *Store) ingestPG(ctx context.Context, e Event, raw []byte, hash string) 
 		return 200, "duplicate_ignored"
 	}
 	if err != pgx.ErrNoRows {
-		// check payload_hash duplicate
-		var hid string
-		if err2 := tx.QueryRow(ctx, `SELECT event_id FROM payment_events WHERE payload_hash=$1`, hash).Scan(&hid); err2 == nil {
-			return 200, "duplicate_ignored"
-		}
+		return 500, err.Error()
+	}
+	// also check payload_hash duplicate
+	var hid string
+	if err := tx.QueryRow(ctx, `SELECT event_id FROM payment_events WHERE payload_hash=$1`, hash).Scan(&hid); err == nil {
+		return 200, "duplicate_ignored"
+	} else if err != pgx.ErrNoRows {
+		return 500, err.Error()
 	}
 
 	// load payment or create
 	var currentStatus string
-	err = tx.QueryRow(ctx, `SELECT status FROM payments WHERE payment_id=$1`, e.PaymentID).Scan(&currentStatus)
+	var currentAmount int64
+	err = tx.QueryRow(ctx, `SELECT status, amount FROM payments WHERE payment_id=$1`, e.PaymentID).Scan(&currentStatus, &currentAmount)
 	if err == pgx.ErrNoRows {
-		// create payment as INITIATED initially, then transition logic
 		currentStatus = string(state.Initiated)
 		_, err = tx.Exec(ctx, `INSERT INTO payments(payment_id, merchant_id, amount, currency, status) VALUES($1,$2,$3,'INR',$4)`,
 			e.PaymentID, strOr(e.MerchantID, "M0"), e.Amount, currentStatus)
 		if err != nil {
 			return 500, err.Error()
 		}
+		currentAmount = e.Amount
 	} else if err != nil {
 		return 500, err.Error()
 	}
 
-	// validate transition (allow same status -> idempotent publish)
 	target := state.Status(e.EventType)
 	if string(target) != currentStatus {
 		if err := state.ValidateTransition(state.Status(currentStatus), target); err != nil {
-			// audit rejected
 			tx.Exec(ctx, `INSERT INTO audit_log(entity_id, action, actor, before_state, after_state) VALUES($1,$2,$3,$4,$5)`,
 				e.PaymentID, "invalid_transition", e.Source,
 				jsonRaw(map[string]string{"status": currentStatus}),
@@ -154,10 +161,15 @@ func (s *Store) ingestPG(ctx context.Context, e Event, raw []byte, hash string) 
 		return 500, err.Error()
 	}
 
-	// update payment status if changed
+	// update payment status and amount if changed
 	if string(target) != currentStatus {
 		before := currentStatus
-		_, err = tx.Exec(ctx, `UPDATE payments SET status=$1, updated_at=now() WHERE payment_id=$2`, string(target), e.PaymentID)
+		// keep amount as latest captured amount where relevant
+		newAmount := currentAmount
+		if e.EventType == "CAPTURED" || e.EventType == "AUTHORIZED" || e.EventType == "INITIATED" {
+			newAmount = e.Amount
+		}
+		_, err = tx.Exec(ctx, `UPDATE payments SET status=$1, amount=$2, updated_at=now() WHERE payment_id=$3`, string(target), newAmount, e.PaymentID)
 		if err != nil {
 			return 500, err.Error()
 		}
@@ -172,7 +184,6 @@ func (s *Store) ingestPG(ctx context.Context, e Event, raw []byte, hash string) 
 		var sid string
 		err = tx.QueryRow(ctx, `SELECT settlement_id FROM settlements WHERE payment_id=$1`, e.PaymentID).Scan(&sid)
 		if err == pgx.ErrNoRows {
-			// expected = payment amount, actual 0 until settled
 			actual := int64(0)
 			status := "PENDING"
 			if e.EventType == "SETTLED" {
@@ -181,6 +192,11 @@ func (s *Store) ingestPG(ctx context.Context, e Event, raw []byte, hash string) 
 			}
 			tx.Exec(ctx, `INSERT INTO settlements(settlement_id, payment_id, expected_amount, actual_amount, status) VALUES($1,$2,$3,$4,$5)`,
 				"B"+uuid.NewString()[:8], e.PaymentID, e.Amount, actual, status)
+		} else if err == nil {
+			// update settlement on SETTLED
+			if e.EventType == "SETTLED" {
+				tx.Exec(ctx, `UPDATE settlements SET actual_amount=$1, status='SETTLED', settled_at=now() WHERE payment_id=$2`, e.Amount, e.PaymentID)
+			}
 		}
 	}
 
@@ -191,36 +207,105 @@ func (s *Store) ingestPG(ctx context.Context, e Event, raw []byte, hash string) 
 }
 
 func (s *Store) ingestMem(e Event, hash string) (int, string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	if s.mem == nil {
 		s.mem = make(map[string]*Payment)
 	}
-	// simplified idempotency for mem
-	// use payment_id+event_id as key check via global dedup map (naive)
-	// For mem path we just enforce state transition
+	if s.memEvents == nil {
+		s.memEvents = make(map[string]map[string]bool)
+	}
+	if s.memHashes == nil {
+		s.memHashes = make(map[string]bool)
+	}
+	if s.memAudit == nil {
+		s.memAudit = make(map[string][]map[string]any)
+	}
+	if s.memSettle == nil {
+		s.memSettle = make(map[string]*Settlement)
+	}
+	// idempotency
+	if s.memEvents[e.PaymentID] != nil && s.memEvents[e.PaymentID][e.EventID] {
+		return 200, "duplicate_ignored"
+	}
+	if s.memHashes[hash] {
+		return 200, "duplicate_ignored"
+	}
+
 	p, ok := s.mem[e.PaymentID]
 	if !ok {
-		p = &Payment{PaymentID: e.PaymentID, MerchantID: strOr(e.MerchantID, "M0"), Amount: e.Amount, Status: string(state.Initiated)}
+		p = &Payment{PaymentID: e.PaymentID, MerchantID: strOr(e.MerchantID, "M0"), Amount: e.Amount, Status: string(state.Initiated), CreatedAt: time.Now(), UpdatedAt: time.Now()}
 		s.mem[e.PaymentID] = p
+		s.memEvents[e.PaymentID] = make(map[string]bool)
 	}
 	target := state.Status(e.EventType)
 	if p.Status != string(target) {
 		if err := state.ValidateTransition(state.Status(p.Status), target); err != nil {
+			s.memAudit[e.PaymentID] = append(s.memAudit[e.PaymentID], map[string]any{"action": "invalid_transition", "actor": e.Source, "before": p.Status, "after": string(target), "error": err.Error(), "timestamp": time.Now()})
 			return 409, err.Error()
 		}
+		before := p.Status
 		p.Status = string(target)
-		_ = hash
+		if e.EventType == "CAPTURED" || e.EventType == "AUTHORIZED" || e.EventType == "INITIATED" {
+			p.Amount = e.Amount
+		}
+		p.UpdatedAt = time.Now()
+		s.memAudit[e.PaymentID] = append(s.memAudit[e.PaymentID], map[string]any{"action": "state_transition", "actor": e.Source, "before": before, "after": string(target), "timestamp": time.Now()})
+	}
+	// record idempotency
+	s.memEvents[e.PaymentID][e.EventID] = true
+	s.memHashes[hash] = true
+
+	// settlement lean
+	if e.EventType == "CAPTURED" || e.EventType == "SETTLEMENT_PENDING" || e.EventType == "SETTLED" {
+		if _, ok := s.memSettle[e.PaymentID]; !ok {
+			actual := int64(0)
+			status := "PENDING"
+			if e.EventType == "SETTLED" {
+				actual = e.Amount
+				status = "SETTLED"
+			}
+			s.memSettle[e.PaymentID] = &Settlement{SettlementID: "B" + uuid.NewString()[:8], PaymentID: e.PaymentID, ExpectedAmount: e.Amount, ActualAmount: actual, Status: status}
+		} else if e.EventType == "SETTLED" {
+			st := s.memSettle[e.PaymentID]
+			st.ActualAmount = e.Amount
+			st.Status = "SETTLED"
+		}
 	}
 	return 202, "accepted"
 }
 
 func (s *Store) Timeline(ctx context.Context, paymentID string) (map[string]any, error) {
 	if s.Pool == nil {
-		// mem fallback
+		s.mu.RLock()
+		defer s.mu.RUnlock()
 		p, ok := s.mem[paymentID]
 		if !ok {
 			return nil, fmt.Errorf("not found")
 		}
-		return map[string]any{"payment": p, "events": []any{}, "settlements": []any{}, "audit": []any{}, "derived_ledger": []any{map[string]string{"entry": "DR Cash / CR Revenue", "source": p.Status}}}, nil
+		// collect events from memEvents keys - we need event details; for mem we return synthetic timeline from audit
+		events := []map[string]any{}
+		if m, ok := s.memEvents[paymentID]; ok {
+			for eid := range m {
+				events = append(events, map[string]any{"event_id": eid, "source": "GATEWAY", "event_type": p.Status, "amount": p.Amount, "event_time": time.Now()})
+			}
+		}
+		settlements := []map[string]any{}
+		if st, ok := s.memSettle[paymentID]; ok {
+			settlements = append(settlements, map[string]any{"settlement_id": st.SettlementID, "expected_amount": st.ExpectedAmount, "actual_amount": st.ActualAmount, "status": st.Status})
+		}
+		audit := s.memAudit[paymentID]
+		if audit == nil {
+			audit = []map[string]any{}
+		}
+		derived := []map[string]string{}
+		for _, ev := range events {
+			derived = append(derived, map[string]string{"entry": fmt.Sprintf("DR Cash %v / CR Revenue %v", ev["amount"], ev["amount"]), "source": ev["event_id"].(string)})
+		}
+		if len(derived) == 0 {
+			derived = append(derived, map[string]string{"entry": fmt.Sprintf("DR Cash %d / CR Revenue %d", p.Amount, p.Amount), "source": p.Status})
+		}
+		return map[string]any{"payment": p, "events": events, "settlements": settlements, "audit": audit, "derived_ledger": derived}, nil
 	}
 	var p Payment
 	err := s.Pool.QueryRow(ctx, `SELECT payment_id, merchant_id, amount, currency, status, created_at, updated_at FROM payments WHERE payment_id=$1`, paymentID).Scan(&p.PaymentID, &p.MerchantID, &p.Amount, &p.Currency, &p.Status, &p.CreatedAt, &p.UpdatedAt)
@@ -272,6 +357,63 @@ func (s *Store) Timeline(ctx context.Context, paymentID string) (map[string]any,
 		derived = append(derived, map[string]string{"entry": fmt.Sprintf("DR Cash %v / CR Revenue %v", ev["amount"], ev["amount"]), "source": ev["event_id"].(string)})
 	}
 	return map[string]any{"payment": p, "events": events, "settlements": settlements, "audit": audit, "derived_ledger": derived}, nil
+}
+
+func (s *Store) ListExceptions(ctx context.Context) ([]Exception, error) {
+	if s.Pool == nil {
+		s.mu.RLock()
+		defer s.mu.RUnlock()
+		return append([]Exception(nil), s.memExcept...), nil
+	}
+	rows, err := s.Pool.Query(ctx, `SELECT exception_id, payment_id, type, financial_impact, status, reason, evidence_ids, created_at FROM exceptions ORDER BY created_at DESC LIMIT 100`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Exception
+	for rows.Next() {
+		var e Exception
+		var evidence json.RawMessage
+		rows.Scan(&e.ExceptionID, &e.PaymentID, &e.Type, &e.FinancialImpact, &e.Status, &e.Reason, &evidence, &e.CreatedAt)
+		json.Unmarshal(evidence, &e.EvidenceIDs)
+		out = append(out, e)
+	}
+	return out, nil
+}
+
+func (s *Store) GetException(ctx context.Context, id string) (*Exception, error) {
+	if s.Pool == nil {
+		s.mu.RLock()
+		defer s.mu.RUnlock()
+		for _, e := range s.memExcept {
+			if e.ExceptionID == id {
+				ee := e
+				return &ee, nil
+			}
+		}
+		return nil, fmt.Errorf("not found")
+	}
+	var e Exception
+	var evidence json.RawMessage
+	err := s.Pool.QueryRow(ctx, `SELECT exception_id, payment_id, type, financial_impact, status, reason, evidence_ids, created_at FROM exceptions WHERE exception_id=$1`, id).Scan(&e.ExceptionID, &e.PaymentID, &e.Type, &e.FinancialImpact, &e.Status, &e.Reason, &evidence, &e.CreatedAt)
+	if err != nil {
+		return nil, err
+	}
+	json.Unmarshal(evidence, &e.EvidenceIDs)
+	return &e, nil
+}
+
+func (s *Store) CreateException(ctx context.Context, paymentID, typ string, impact int64, reason string, evidence []string) (string, error) {
+	id := uuid.NewString()
+	evidenceJSON, _ := json.Marshal(evidence)
+	if s.Pool == nil {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		s.memExcept = append(s.memExcept, Exception{ExceptionID: id, PaymentID: paymentID, Type: typ, FinancialImpact: impact, Status: "OPEN", Reason: reason, EvidenceIDs: evidence, CreatedAt: time.Now()})
+		return id, nil
+	}
+	_, err := s.Pool.Exec(ctx, `INSERT INTO exceptions(exception_id, payment_id, type, financial_impact, status, reason, evidence_ids) VALUES($1,$2,$3,$4,'OPEN',$5,$6)`, id, paymentID, typ, impact, reason, evidenceJSON)
+	return id, err
 }
 
 func jsonRaw(v any) json.RawMessage {

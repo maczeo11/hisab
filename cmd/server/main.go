@@ -8,6 +8,7 @@ import (
 
 	"hisab/internal/ai"
 	"hisab/internal/api"
+	"hisab/internal/reconcile"
 	"hisab/internal/store"
 )
 
@@ -35,7 +36,12 @@ func main() {
 		log.Printf("using mock investigator (set LLM_PROVIDER=openai and LLM_API_KEY to enable LLM)")
 	}
 
-	srv := api.New(inv, st)
+	// start reconciler ticker
+	rec := reconcile.New(st)
+	rec.Start(ctx)
+	log.Printf("reconciler ticker %s", rec.Interval)
+
+	srv := api.NewWithReconciler(inv, st, rec)
 	log.Printf("Hisab listening on :%s", port)
 	if err := http.ListenAndServe(":"+port, srv.Routes()); err != nil {
 		log.Fatal(err)

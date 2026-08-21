@@ -5,17 +5,24 @@
 <meta name="viewport" content="width=device-width,initial-scale=1" />
 <title>Hisab — Payment State Controller</title>
 <style>
-  body{font-family:system-ui,Arial,sans-serif;max-width:960px;margin:32px auto;padding:0 16px;line-height:1.5}
-  header{border-bottom:1px solid #ddd;padding-bottom:12px;margin-bottom:20px}
+  body{font-family:system-ui,Arial,sans-serif;max-width:1080px;margin:28px auto;padding:0 16px;line-height:1.5;color:#111}
+  header{border-bottom:1px solid #ddd;padding-bottom:12px;margin-bottom:18px}
   .pill{display:inline-block;background:#111;color:#fff;padding:4px 8px;border-radius:999px;font-size:12px}
-  table{width:100%;border-collapse:collapse;margin-top:12px}
+  .row{display:flex;gap:8px;flex-wrap:wrap;margin:8px 0}
+  table{width:100%;border-collapse:collapse;margin-top:10px}
   th,td{border:1px solid #ddd;padding:8px;text-align:left;font-size:14px}
   th{background:#f6f6f6}
-  button{padding:8px 12px;border:1px solid #111;background:#111;color:#fff;cursor:pointer}
-  button:disabled{opacity:.5}
-  pre{background:#f6f6f6;padding:12px;overflow:auto;font-size:13px}
-  .grid{display:grid;grid-template-columns:1fr 1fr;gap:16px}
-  @media(max-width:700px){.grid{grid-template-columns:1fr}}
+  button{padding:7px 10px;border:1px solid #111;background:#111;color:#fff;cursor:pointer;border-radius:6px}
+  button.secondary{background:#fff;color:#111}
+  button:disabled{opacity:.5;cursor:not-allowed}
+  input{padding:8px;border:1px solid #ccc;border-radius:6px}
+  pre{background:#f6f6f6;padding:12px;overflow:auto;font-size:13px;border-radius:8px;white-space:pre-wrap;word-break:break-word}
+  .grid{display:grid;grid-template-columns:1.1fr .9fr;gap:16px}
+  @media(max-width:860px){.grid{grid-template-columns:1fr}}
+  .muted{color:#666;font-size:13px}
+  .badge{font-size:12px;padding:2px 6px;border-radius:999px;border:1px solid #ddd;background:#fafafa}
+  .ok{color:#0a7a42}
+  .warn{color:#9a6700}
 </style>
 </head>
 <body>
@@ -23,52 +30,145 @@
   <span class="pill">Track 04 — AI Finance Controller</span>
   <h1>Hisab — Where did the ₹1,000 go?</h1>
   <p>Gateway says SUCCESS. Merchant says CAPTURED. Settlement says 0. Controller finds the gap and proves it with evidence. AI investigates, never decides money.</p>
+  <div class="row muted">
+    <span class="badge">Go + Postgres</span><span class="badge">State machine</span><span class="badge">Idempotency</span><span class="badge">Evidence E/B/L</span><span class="badge">Audit</span>
+    <span id="health" class="badge">health: checking...</span>
+  </div>
 </header>
+
+<div class="row">
+  <button onclick="demoNormal()">Demo: Normal payment</button>
+  <button class="secondary" onclick="demoMissing()">Demo: Missing settlement</button>
+  <button class="secondary" onclick="demoDuplicate()">Fault: Duplicate</button>
+  <button class="secondary" onclick="demoOutOfOrder()">Fault: Out-of-order</button>
+  <button class="secondary" onclick="autoInject()">Run all faults</button>
+</div>
 
 <div class="grid">
   <section>
     <h3>Timeline</h3>
-    <div>
-      <input id="pid" placeholder="payment id e.g. PAY-1001" style="padding:8px;width:60%" />
+    <div class="row">
+      <input id="pid" placeholder="payment id e.g. PAY-1001" style="flex:1;min-width:180px" />
       <button onclick="loadTimeline()">Load</button>
+      <button class="secondary" onclick="reconcileCurrent()">Reconcile</button>
     </div>
     <pre id="timeline">GET /payments/:id/timeline</pre>
+    <div class="muted" id="timelineHint"></div>
   </section>
   <section>
-    <h3>Exceptions</h3>
-    <button onclick="loadExceptions()">Refresh</button>
+    <h3>Exceptions <span id="excCount" class="muted"></span></h3>
+    <div class="row">
+      <button onclick="loadExceptions()">Refresh</button>
+      <span class="muted">Evidence IDs are DB PKs — not LLM hallucinations</span>
+    </div>
     <table>
-      <thead><tr><th>payment</th><th>type</th><th>impact</th><th>action</th></tr></thead>
-      <tbody id="exc"><tr><td colspan="4">no data yet</td></tr></tbody>
+      <thead><tr><th>id</th><th>payment</th><th>type</th><th>impact</th><th>action</th></tr></thead>
+      <tbody id="exc"><tr><td colspan="5">no data yet — click Refresh or run a demo</td></tr></tbody>
     </table>
   </section>
 </div>
 
-<section style="margin-top:20px">
-  <h3>Investigation</h3>
-  <pre id="investigation">POST /exceptions/:id/investigate → grounded report with E/B/L ids</pre>
+<section style="margin-top:18px">
+  <h3>Investigation <span class="muted">POST /exceptions/:id/investigate — grounded on E/B/L</span></h3>
+  <pre id="investigation">Click Investigate on an exception — AI returns Finding + Evidence + Confidence. If weak → INSUFFICIENT_EVIDENCE.</pre>
+  <div class="row">
+    <input id="iid" placeholder="exception or payment id" style="flex:1;min-width:220px" />
+    <button onclick="investigateCustom()">Investigate</button>
+  </div>
 </section>
 
-<section style="margin-top:20px;color:#555">
-  <h4>What we deliberately didn't build</h4>
-  <p>No K8s, no Flink, no 10 microservices. One Go service + Postgres. Redpanda only after core is green. AI cannot write to payments.</p>
+<section style="margin-top:18px;color:#555" class="muted">
+  <h4 style="margin:6px 0">What we deliberately didn't build</h4>
+  <p>No K8s, no Flink, no 10 microservices. One Go service + Postgres. Redpanda only after core is green (profile <code>bus</code>). AI cannot write to payments — deterministic code owns money.</p>
 </section>
 
 <script>
 const base = location.origin;
+function pid(){ return document.getElementById('pid').value.trim() || 'PAY-1001'; }
+function iid(){ return document.getElementById('iid').value.trim() || pid(); }
+
+async function health(){
+  try{ const r=await fetch(base+'/health'); const j=await r.json(); document.getElementById('health').textContent='health: '+j.status; document.getElementById('health').className='badge ok'; }catch(e){ document.getElementById('health').textContent='health: offline'; document.getElementById('health').className='badge warn'; }
+}
+health(); setInterval(health, 5000);
+
+async function postEvent(body){
+  const r=await fetch(base+'/events',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+  const t=await r.text(); return {status:r.status, body:t};
+}
 async function loadTimeline(){
-  const id = document.getElementById('pid').value || 'PAY-1001';
-  const r = await fetch(`${base}/payments/${id}/timeline`);
-  document.getElementById('timeline').textContent = await r.text();
+  const id=pid();
+  const r=await fetch(`${base}/payments/${id}/timeline`);
+  const txt=await r.text();
+  document.getElementById('timeline').textContent=txt;
+  document.getElementById('timelineHint').textContent= r.ok ? `Loaded ${id} — ${r.status}` : `No timeline for ${id} (${r.status})`;
+  if(r.ok) document.getElementById('iid').value=id;
+}
+async function reconcileCurrent(){
+  // reconciler runs server-side periodically; this is a demo trigger via exception list refresh + a no-op event to force check
+  await loadExceptions();
+  document.getElementById('timelineHint').textContent='Reconcile runs every 30s and on each CAPTURED — refresh exceptions to see MISSING_SETTLEMENT';
 }
 async function loadExceptions(){
-  // placeholder until API lists exceptions
-  document.getElementById('exc').innerHTML = '<tr><td>PAY-1002</td><td>MISSING_SETTLEMENT</td><td>₹1,000</td><td><button onclick="investigate(\'PAY-1002\')">Investigate</button></td></tr>';
+  const r=await fetch(`${base}/exceptions`);
+  const txt=await r.text();
+  let data=[]; try{ data=JSON.parse(txt); }catch(e){ document.getElementById('exc').innerHTML=`<tr><td colspan="5"><pre>${txt}</pre></td></tr>`; return; }
+  document.getElementById('excCount').textContent=`(${data.length})`;
+  if(!data.length){ document.getElementById('exc').innerHTML='<tr><td colspan="5">no exceptions — try Demo: Missing settlement</td></tr>'; return; }
+  document.getElementById('exc').innerHTML=data.map(e=>`<tr><td title="${e.exception_id}">${e.exception_id.slice(0,8)}…</td><td>${e.payment_id}</td><td>${e.type}</td><td>₹${(e.financial_impact/100).toFixed(2)}</td><td><button onclick="investigate('${e.exception_id}')">Investigate</button></td></tr>`).join('');
 }
 async function investigate(id){
-  const r = await fetch(`${base}/exceptions/${id}/investigate`, {method:'POST'});
-  document.getElementById('investigation').textContent = await r.text();
+  document.getElementById('iid').value=id;
+  const r=await fetch(`${base}/exceptions/${id}/investigate`,{method:'POST'});
+  const txt=await r.text();
+  document.getElementById('investigation').textContent=txt;
+  try{ const j=JSON.parse(txt); if(j.evidence) document.getElementById('investigation').textContent=JSON.stringify(j,null,2); }catch(e){}
 }
+async function investigateCustom(){ investigate(iid()); }
+
+function nowISO(){ return new Date().toISOString(); }
+function rid(){ return 'E'+Math.random().toString(36).slice(2,8).toUpperCase(); }
+
+async function demoNormal(){
+  const pay='PAY-N'+Math.floor(Math.random()*9000+1000);
+  document.getElementById('pid').value=pay;
+  await postEvent({event_id:rid(), payment_id:pay, source:'GATEWAY', event_type:'INITIATED', amount:100000, event_time:nowISO()});
+  await postEvent({event_id:rid(), payment_id:pay, source:'GATEWAY', event_type:'AUTHORIZED', amount:100000, event_time:nowISO()});
+  await postEvent({event_id:rid(), payment_id:pay, source:'GATEWAY', event_type:'CAPTURED', amount:100000, event_time:nowISO()});
+  await postEvent({event_id:rid(), payment_id:pay, source:'SETTLEMENT', event_type:'SETTLED', amount:100000, event_time:nowISO()});
+  await loadTimeline(); await loadExceptions();
+}
+async function demoMissing(){
+  const pay='PAY-M'+Math.floor(Math.random()*9000+1000);
+  document.getElementById('pid').value=pay;
+  await postEvent({event_id:rid(), payment_id:pay, source:'GATEWAY', event_type:'INITIATED', amount:100000, event_time:nowISO()});
+  await postEvent({event_id:rid(), payment_id:pay, source:'GATEWAY', event_type:'AUTHORIZED', amount:100000, event_time:nowISO()});
+  const r=await postEvent({event_id:rid(), payment_id:pay, source:'GATEWAY', event_type:'CAPTURED', amount:100000, event_time:nowISO()});
+  // wait a tick for reconciler to create exception if on PG, then load
+  setTimeout(async()=>{ await loadTimeline(); await loadExceptions(); }, 400);
+}
+async function demoDuplicate(){
+  const pay=document.getElementById('pid').value.trim()||'PAY-DUP';
+  document.getElementById('pid').value=pay;
+  const eid=rid();
+  const body={event_id:eid, payment_id:pay, source:'GATEWAY', event_type:'CAPTURED', amount:100000, event_time:nowISO()};
+  const a=await postEvent(body);
+  const b=await postEvent(body);
+  document.getElementById('timeline').textContent=`Duplicate test:\nfirst  ${a.status} ${a.body}\nsecond ${b.status} ${b.body}\n\nSecond should be 200 duplicate_ignored — state unchanged.`;
+  await loadExceptions();
+}
+async function demoOutOfOrder(){
+  const pay='PAY-O'+Math.floor(Math.random()*9000+1000);
+  document.getElementById('pid').value=pay;
+  await postEvent({event_id:rid(), payment_id:pay, source:'GATEWAY', event_type:'INITIATED', amount:100000, event_time:nowISO()});
+  const r=await postEvent({event_id:rid(), payment_id:pay, source:'GATEWAY', event_type:'REFUNDED', amount:50000, event_time:nowISO()});
+  document.getElementById('timeline').textContent=`Out-of-order REFUNDED before CAPTURED:\n${r.status} ${r.body}\n\nExpected 409 invalid_transition + audit row.`;
+  await loadTimeline(); await loadExceptions();
+}
+async function autoInject(){
+  await demoMissing(); setTimeout(demoDuplicate, 800); setTimeout(demoOutOfOrder, 1600); setTimeout(loadExceptions, 2200);
+}
+loadExceptions();
 </script>
 </body>
 </html>

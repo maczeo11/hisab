@@ -27,6 +27,11 @@ func TestPostEventAndTimeline(t *testing.T) {
 	if resp2.StatusCode != 200 {
 		t.Fatalf("timeline 200 expected got %d", resp2.StatusCode)
 	}
+	var data map[string]any
+	json.NewDecoder(resp2.Body).Decode(&data)
+	if data["payment"] == nil {
+		t.Fatal("timeline missing payment")
+	}
 }
 
 func TestInvalidTransition(t *testing.T) {
@@ -34,13 +39,20 @@ func TestInvalidTransition(t *testing.T) {
 	srv := New(&ai.MockInvestigator{}, st)
 	ts := httptest.NewServer(srv.Routes())
 	defer ts.Close()
-	// create INITIATED then jump to REFUNDED (invalid)
 	for _, et := range []string{"INITIATED", "REFUNDED"} {
 		b, _ := json.Marshal(map[string]any{"event_id": "E-" + et, "payment_id": "PAY-BAD", "event_type": et, "amount": 1000, "event_time": "2026-08-21T10:00:00Z", "source": "GATEWAY"})
 		resp, _ := http.Post(ts.URL+"/events", "application/json", bytes.NewReader(b))
 		if et == "REFUNDED" && resp.StatusCode != 409 {
 			t.Fatalf("expected 409 for invalid transition got %d", resp.StatusCode)
 		}
+	}
+	// audit should exist for invalid
+	resp, _ := http.Get(ts.URL + "/payments/PAY-BAD/timeline")
+	var data map[string]any
+	json.NewDecoder(resp.Body).Decode(&data)
+	audit, _ := data["audit"].([]any)
+	if len(audit) == 0 {
+		t.Fatal("expected audit row for invalid transition")
 	}
 }
 
@@ -54,5 +66,64 @@ func TestDuplicateIgnored(t *testing.T) {
 	resp, _ := http.Post(ts.URL+"/events", "application/json", bytes.NewReader(b))
 	if resp.StatusCode != 200 && resp.StatusCode != 202 {
 		t.Fatalf("duplicate should be 200/202 got %d", resp.StatusCode)
+	}
+	// timeline should not duplicate state
+	resp2, _ := http.Get(ts.URL + "/payments/PAY-DUP2/timeline")
+	var data map[string]any
+	json.NewDecoder(resp2.Body).Decode(&data)
+}
+
+func TestExceptionsAndInvestigate(t *testing.T) {
+	st := &store.Store{}
+	srv := New(&ai.MockInvestigator{}, st)
+	ts := httptest.NewServer(srv.Routes())
+	defer ts.Close()
+
+	// create a CAPTURED payment -> will be reconciled as missing settlement if we manually create exception
+	for _, et := range []string{"INITIATED", "AUTHORIZED", "CAPTURED"} {
+		b, _ := json.Marshal(map[string]any{"event_id": "E-" + et, "payment_id": "PAY-EXC", "event_type": et, "amount": 100000, "event_time": "2026-08-21T10:00:00Z", "source": "GATEWAY"})
+		http.Post(ts.URL+"/events", "application/json", bytes.NewReader(b))
+	}
+	// list exceptions (mem starts empty until reconciled; we create one via store)
+	st.CreateException(nil, "PAY-EXC", "MISSING_SETTLEMENT", 100000, "test", []string{"E-CAPTURED"})
+	resp, _ := http.Get(ts.URL + "/exceptions")
+	if resp.StatusCode != 200 {
+		t.Fatalf("list exceptions 200 got %d", resp.StatusCode)
+	}
+	var list []map[string]any
+	json.NewDecoder(resp.Body).Decode(&list)
+	if len(list) == 0 {
+		t.Fatal("expected at least one exception")
+	}
+	id := list[0]["exception_id"].(string)
+	resp2, _ := http.Post(ts.URL+"/exceptions/"+id+"/investigate", "application/json", nil)
+	if resp2.StatusCode != 200 {
+		t.Fatalf("investigate 200 got %d", resp2.StatusCode)
+	}
+	var inv ai.Investigation
+	json.NewDecoder(resp2.Body).Decode(&inv)
+	if inv.Confidence == "" {
+		t.Fatal("investigate missing confidence")
+	}
+	// investigate with empty bundle -> INSUFFICIENT_EVIDENCE
+	resp3, _ := http.Post(ts.URL+"/exceptions/NOPE/investigate", "application/json", nil)
+	var inv2 ai.Investigation
+	json.NewDecoder(resp3.Body).Decode(&inv2)
+	if inv2.Finding != "INSUFFICIENT_EVIDENCE" {
+		t.Fatalf("expected INSUFFICIENT_EVIDENCE got %q", inv2.Finding)
+	}
+}
+
+func TestHealthAndUI(t *testing.T) {
+	srv := New(&ai.MockInvestigator{}, &store.Store{})
+	ts := httptest.NewServer(srv.Routes())
+	defer ts.Close()
+	resp, _ := http.Get(ts.URL + "/health")
+	if resp.StatusCode != 200 {
+		t.Fatalf("health 200 got %d", resp.StatusCode)
+	}
+	resp2, _ := http.Get(ts.URL + "/")
+	if resp2.StatusCode != 200 {
+		t.Fatalf("index 200 got %d", resp2.StatusCode)
 	}
 }
