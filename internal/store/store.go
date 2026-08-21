@@ -23,10 +23,11 @@ type Store struct {
 	mu   sync.RWMutex
 	// mem fallback when PG not reachable (for tests without docker)
 	mem        map[string]*Payment
-	memEvents  map[string]map[string]bool // payment_id -> event_id -> seen
-	memHashes  map[string]bool            // payload_hash -> seen
+	memEvents  map[string]map[string]Event // payment_id -> event_id -> Event
+	memHashes  map[string]bool             // payload_hash -> seen
 	memAudit   map[string][]map[string]any
-	memSettle  map[string]*Settlement
+	memSettle  map[string][]*Settlement // multiple per payment
+	memLedger  map[string][]map[string]any
 	memExcept  []Exception
 }
 
@@ -78,13 +79,13 @@ func NewFromEnv(ctx context.Context) (*Store, error) {
 	}
 	pool, err := pgxpool.New(ctx, dsn)
 	if err != nil {
-		return &Store{DSN: dsn, mem: make(map[string]*Payment), memEvents: make(map[string]map[string]bool), memHashes: make(map[string]bool), memAudit: make(map[string][]map[string]any), memSettle: make(map[string]*Settlement)}, nil
+		return &Store{DSN: dsn, mem: make(map[string]*Payment), memEvents: make(map[string]map[string]Event), memHashes: make(map[string]bool), memAudit: make(map[string][]map[string]any), memSettle: make(map[string][]*Settlement), memLedger: make(map[string][]map[string]any)}, nil
 	}
 	if err := pool.Ping(ctx); err != nil {
 		pool.Close()
-		return &Store{DSN: dsn, mem: make(map[string]*Payment), memEvents: make(map[string]map[string]bool), memHashes: make(map[string]bool), memAudit: make(map[string][]map[string]any), memSettle: make(map[string]*Settlement)}, nil
+		return &Store{DSN: dsn, mem: make(map[string]*Payment), memEvents: make(map[string]map[string]Event), memHashes: make(map[string]bool), memAudit: make(map[string][]map[string]any), memSettle: make(map[string][]*Settlement), memLedger: make(map[string][]map[string]any)}, nil
 	}
-	return &Store{Pool: pool, DSN: dsn, mem: make(map[string]*Payment), memEvents: make(map[string]map[string]bool), memHashes: make(map[string]bool), memAudit: make(map[string][]map[string]any), memSettle: make(map[string]*Settlement)}, nil
+	return &Store{Pool: pool, DSN: dsn, mem: make(map[string]*Payment), memEvents: make(map[string]map[string]Event), memHashes: make(map[string]bool), memAudit: make(map[string][]map[string]any), memSettle: make(map[string][]*Settlement), memLedger: make(map[string][]map[string]any)}, nil
 }
 
 func PayloadHash(b []byte) string {
@@ -173,42 +174,63 @@ func (s *Store) ingestPG(ctx context.Context, e Event, raw []byte, hash string) 
 		if err != nil {
 			return 500, err.Error()
 		}
-		tx.Exec(ctx, `INSERT INTO audit_log(entity_id, action, actor, before_state, after_state) VALUES($1,$2,$3,$4,$5)`,
+		if _, err := tx.Exec(ctx, `INSERT INTO audit_log(entity_id, action, actor, before_state, after_state) VALUES($1,$2,$3,$4,$5)`,
 			e.PaymentID, "state_transition", e.Source,
 			jsonRaw(map[string]string{"status": before}),
-			jsonRaw(map[string]string{"status": string(target)}))
+			jsonRaw(map[string]string{"status": string(target)})); err != nil {
+			tx.Rollback(ctx)
+			return 500, fmt.Errorf("audit write failed: %w", err).Error()
+		}
 
-		// real double-entry ledger (bahi khata) — only for financial state changes
+		// real double-entry ledger — only for financial state changes
 		if target == state.Captured {
-			tx.Exec(ctx, `INSERT INTO ledger_entries(payment_id, account, debit, credit, amount, event_id) VALUES($1,'CASH',$2,0,$2,$3),($1,'REVENUE',0,$2,$2,$3)`, e.PaymentID, e.Amount, e.EventID)
+			if _, err := tx.Exec(ctx, `INSERT INTO ledger_entries(payment_id, account, debit, credit, amount, event_id) VALUES($1,'CASH',$2,0,$2,$3),($1,'REVENUE',0,$2,$2,$3)`, e.PaymentID, e.Amount, e.EventID); err != nil {
+				tx.Rollback(ctx)
+				return 500, fmt.Errorf("ledger write failed: %w", err).Error()
+			}
 		} else if target == state.Settled {
-			// settlement receivable cleared
-			tx.Exec(ctx, `INSERT INTO ledger_entries(payment_id, account, debit, credit, amount, event_id) VALUES($1,'SETTLEMENT_RECEIVABLE',$2,0,$2,$3),($1,'CASH',0,$2,$2,$3)`, e.PaymentID, e.Amount, e.EventID)
+			if _, err := tx.Exec(ctx, `INSERT INTO ledger_entries(payment_id, account, debit, credit, amount, event_id) VALUES($1,'SETTLEMENT_RECEIVABLE',$2,0,$2,$3),($1,'CASH',0,$2,$2,$3)`, e.PaymentID, e.Amount, e.EventID); err != nil {
+				tx.Rollback(ctx)
+				return 500, fmt.Errorf("ledger write failed: %w", err).Error()
+			}
 		} else if target == state.Refunded {
-			tx.Exec(ctx, `INSERT INTO ledger_entries(payment_id, account, debit, credit, amount, event_id) VALUES($1,'REFUND_PAYABLE',$2,0,$2,$3),($1,'CASH',0,$2,$2,$3)`, e.PaymentID, e.Amount, e.EventID)
+			if _, err := tx.Exec(ctx, `INSERT INTO ledger_entries(payment_id, account, debit, credit, amount, event_id) VALUES($1,'REFUND_PAYABLE',$2,0,$2,$3),($1,'CASH',0,$2,$2,$3)`, e.PaymentID, e.Amount, e.EventID); err != nil {
+				tx.Rollback(ctx)
+				return 500, fmt.Errorf("ledger write failed: %w", err).Error()
+			}
+		}
+		// enforce ledger invariant: sum(debit) == sum(credit) for this payment
+		var sumDebit, sumCredit int64
+		if err := tx.QueryRow(ctx, `SELECT coalesce(sum(debit),0), coalesce(sum(credit),0) FROM ledger_entries WHERE payment_id=$1`, e.PaymentID).Scan(&sumDebit, &sumCredit); err == nil {
+			if sumDebit != sumCredit {
+				tx.Rollback(ctx)
+				return 500, fmt.Errorf("ledger invariant debit %d != credit %d", sumDebit, sumCredit).Error()
+			}
+		}
+		// enforce payment invariant: captured - refunded = net_settled + outstanding (best-effort)
+		var captured, refunded, netSettled, outstanding int64
+		_ = tx.QueryRow(ctx, `SELECT coalesce(sum(amount),0) FROM payment_events WHERE payment_id=$1 AND event_type='CAPTURED'`, e.PaymentID).Scan(&captured)
+		_ = tx.QueryRow(ctx, `SELECT coalesce(sum(amount),0) FROM payment_events WHERE payment_id=$1 AND event_type='REFUNDED'`, e.PaymentID).Scan(&refunded)
+		_ = tx.QueryRow(ctx, `SELECT coalesce(sum(actual_amount),0) FROM settlements WHERE payment_id=$1 AND status='SETTLED'`, e.PaymentID).Scan(&netSettled)
+		_ = tx.QueryRow(ctx, `SELECT coalesce(sum(expected_amount - actual_amount),0) FROM settlements WHERE payment_id=$1 AND status='PENDING'`, e.PaymentID).Scan(&outstanding)
+		if err := state.CheckInvariant(captured, refunded, netSettled, outstanding); err != nil {
+			tx.Rollback(ctx)
+			return 500, err.Error()
 		}
 	}
 
-	// settlement rows are created only by settlement system (SETTLEMENT_PENDING/SETTLED)
-	// CAPTURED alone should leave settlements empty so reconciler can flag MISSING_SETTLEMENT
+	// settlement rows are created only by settlement system — allow multiple per payment
 	if e.EventType == "SETTLEMENT_PENDING" || e.EventType == "SETTLED" {
-		var sid string
-		err = tx.QueryRow(ctx, `SELECT settlement_id FROM settlements WHERE payment_id=$1`, e.PaymentID).Scan(&sid)
-		if err == pgx.ErrNoRows {
-			actual := int64(0)
-			status := "PENDING"
-			if e.EventType == "SETTLED" {
-				actual = e.Amount
-				status = "SETTLED"
-			}
-			tx.Exec(ctx, `INSERT INTO settlements(settlement_id, payment_id, expected_amount, actual_amount, status) VALUES($1,$2,$3,$4,$5)`,
-				"B"+uuid.NewString()[:8], e.PaymentID, e.Amount, actual, status)
-		} else if err == nil {
-			if e.EventType == "SETTLED" {
-				tx.Exec(ctx, `UPDATE settlements SET actual_amount=$1, status='SETTLED', settled_at=now() WHERE payment_id=$2`, e.Amount, e.PaymentID)
-			} else if e.EventType == "SETTLEMENT_PENDING" {
-				tx.Exec(ctx, `UPDATE settlements SET expected_amount=$1, status='PENDING' WHERE payment_id=$2`, e.Amount, e.PaymentID)
-			}
+		actual := int64(0)
+		status := "PENDING"
+		if e.EventType == "SETTLED" {
+			actual = e.Amount
+			status = "SETTLED"
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO settlements(settlement_id, payment_id, expected_amount, actual_amount, status) VALUES($1,$2,$3,$4,$5)`,
+			"S"+uuid.NewString(), e.PaymentID, e.Amount, actual, status); err != nil {
+			tx.Rollback(ctx)
+			return 500, fmt.Errorf("settlement write failed: %w", err).Error()
 		}
 	}
 
@@ -225,7 +247,7 @@ func (s *Store) ingestMem(e Event, hash string) (int, string) {
 		s.mem = make(map[string]*Payment)
 	}
 	if s.memEvents == nil {
-		s.memEvents = make(map[string]map[string]bool)
+		s.memEvents = make(map[string]map[string]Event)
 	}
 	if s.memHashes == nil {
 		s.memHashes = make(map[string]bool)
@@ -234,11 +256,16 @@ func (s *Store) ingestMem(e Event, hash string) (int, string) {
 		s.memAudit = make(map[string][]map[string]any)
 	}
 	if s.memSettle == nil {
-		s.memSettle = make(map[string]*Settlement)
+		s.memSettle = make(map[string][]*Settlement)
+	}
+	if s.memLedger == nil {
+		s.memLedger = make(map[string][]map[string]any)
 	}
 	// idempotency
-	if s.memEvents[e.PaymentID] != nil && s.memEvents[e.PaymentID][e.EventID] {
-		return 200, "duplicate_ignored"
+	if m, ok := s.memEvents[e.PaymentID]; ok {
+		if _, exists := m[e.EventID]; exists {
+			return 200, "duplicate_ignored"
+		}
 	}
 	if s.memHashes[hash] {
 		return 200, "duplicate_ignored"
@@ -248,7 +275,7 @@ func (s *Store) ingestMem(e Event, hash string) (int, string) {
 	if !ok {
 		p = &Payment{PaymentID: e.PaymentID, MerchantID: strOr(e.MerchantID, "M0"), Amount: e.Amount, Status: string(state.Initiated), CreatedAt: time.Now(), UpdatedAt: time.Now()}
 		s.mem[e.PaymentID] = p
-		s.memEvents[e.PaymentID] = make(map[string]bool)
+		s.memEvents[e.PaymentID] = make(map[string]Event)
 	}
 	target := state.Status(e.EventType)
 	if p.Status != string(target) {
@@ -263,30 +290,34 @@ func (s *Store) ingestMem(e Event, hash string) (int, string) {
 		}
 		p.UpdatedAt = time.Now()
 		s.memAudit[e.PaymentID] = append(s.memAudit[e.PaymentID], map[string]any{"action": "state_transition", "actor": e.Source, "before": before, "after": string(target), "timestamp": time.Now()})
+		// ledger for mem
+		if target == state.Captured {
+			s.memLedger[e.PaymentID] = append(s.memLedger[e.PaymentID], map[string]any{"entry_id": uuid.NewString(), "account": "CASH", "debit": e.Amount, "credit": int64(0), "amount": e.Amount, "event_id": e.EventID})
+			s.memLedger[e.PaymentID] = append(s.memLedger[e.PaymentID], map[string]any{"entry_id": uuid.NewString(), "account": "REVENUE", "debit": int64(0), "credit": e.Amount, "amount": e.Amount, "event_id": e.EventID})
+		} else if target == state.Settled {
+			s.memLedger[e.PaymentID] = append(s.memLedger[e.PaymentID], map[string]any{"entry_id": uuid.NewString(), "account": "SETTLEMENT_RECEIVABLE", "debit": e.Amount, "credit": int64(0), "amount": e.Amount, "event_id": e.EventID})
+			s.memLedger[e.PaymentID] = append(s.memLedger[e.PaymentID], map[string]any{"entry_id": uuid.NewString(), "account": "CASH", "debit": int64(0), "credit": e.Amount, "amount": e.Amount, "event_id": e.EventID})
+		} else if target == state.Refunded {
+			s.memLedger[e.PaymentID] = append(s.memLedger[e.PaymentID], map[string]any{"entry_id": uuid.NewString(), "account": "REFUND_PAYABLE", "debit": e.Amount, "credit": int64(0), "amount": e.Amount, "event_id": e.EventID})
+			s.memLedger[e.PaymentID] = append(s.memLedger[e.PaymentID], map[string]any{"entry_id": uuid.NewString(), "account": "CASH", "debit": int64(0), "credit": e.Amount, "amount": e.Amount, "event_id": e.EventID})
+		}
 	}
 	// record idempotency
-	s.memEvents[e.PaymentID][e.EventID] = true
+	if s.memEvents[e.PaymentID] == nil {
+		s.memEvents[e.PaymentID] = make(map[string]Event)
+	}
+	s.memEvents[e.PaymentID][e.EventID] = e
 	s.memHashes[hash] = true
 
-	// settlement lean (mem)
+	// settlement for mem — allow multiple per payment
 	if e.EventType == "SETTLEMENT_PENDING" || e.EventType == "SETTLED" {
-		if _, ok := s.memSettle[e.PaymentID]; !ok {
-			actual := int64(0)
-			status := "PENDING"
-			if e.EventType == "SETTLED" {
-				actual = e.Amount
-				status = "SETTLED"
-			}
-			s.memSettle[e.PaymentID] = &Settlement{SettlementID: "B" + uuid.NewString()[:8], PaymentID: e.PaymentID, ExpectedAmount: e.Amount, ActualAmount: actual, Status: status}
-		} else if e.EventType == "SETTLED" {
-			st := s.memSettle[e.PaymentID]
-			st.ActualAmount = e.Amount
-			st.Status = "SETTLED"
-		} else if e.EventType == "SETTLEMENT_PENDING" {
-			st := s.memSettle[e.PaymentID]
-			st.ExpectedAmount = e.Amount
-			st.Status = "PENDING"
+		actual := int64(0)
+		status := "PENDING"
+		if e.EventType == "SETTLED" {
+			actual = e.Amount
+			status = "SETTLED"
 		}
+		s.memSettle[e.PaymentID] = append(s.memSettle[e.PaymentID], &Settlement{SettlementID: "S" + uuid.NewString(), PaymentID: e.PaymentID, ExpectedAmount: e.Amount, ActualAmount: actual, Status: status})
 	}
 	return 202, "accepted"
 }
@@ -299,16 +330,17 @@ func (s *Store) Timeline(ctx context.Context, paymentID string) (map[string]any,
 		if !ok {
 			return nil, fmt.Errorf("not found")
 		}
-		// collect events from memEvents keys - we need event details; for mem we return synthetic timeline from audit
 		events := []map[string]any{}
 		if m, ok := s.memEvents[paymentID]; ok {
-			for eid := range m {
-				events = append(events, map[string]any{"event_id": eid, "source": "GATEWAY", "event_type": p.Status, "amount": p.Amount, "event_time": time.Now()})
+			for _, ev := range m {
+				events = append(events, map[string]any{"event_id": ev.EventID, "source": ev.Source, "event_type": ev.EventType, "amount": ev.Amount, "event_time": ev.EventTime})
 			}
 		}
 		settlements := []map[string]any{}
-		if st, ok := s.memSettle[paymentID]; ok {
-			settlements = append(settlements, map[string]any{"settlement_id": st.SettlementID, "expected_amount": st.ExpectedAmount, "actual_amount": st.ActualAmount, "status": st.Status})
+		if list, ok := s.memSettle[paymentID]; ok {
+			for _, st := range list {
+				settlements = append(settlements, map[string]any{"settlement_id": st.SettlementID, "expected_amount": st.ExpectedAmount, "actual_amount": st.ActualAmount, "status": st.Status})
+			}
 		}
 		audit := s.memAudit[paymentID]
 		if audit == nil {
@@ -321,7 +353,10 @@ func (s *Store) Timeline(ctx context.Context, paymentID string) (map[string]any,
 		if len(derived) == 0 {
 			derived = append(derived, map[string]string{"entry": fmt.Sprintf("DR Cash %d / CR Revenue %d", p.Amount, p.Amount), "source": p.Status})
 		}
-		ledgerMem := []map[string]any{}
+		ledgerMem := s.memLedger[paymentID]
+		if ledgerMem == nil {
+			ledgerMem = []map[string]any{}
+		}
 		return map[string]any{"payment": p, "events": events, "settlements": settlements, "audit": audit, "derived_ledger": derived, "ledger": ledgerMem}, nil
 	}
 	var p Payment

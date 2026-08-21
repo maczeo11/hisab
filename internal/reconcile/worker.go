@@ -68,9 +68,22 @@ func (w *Worker) Reconcile(ctx context.Context, paymentID string) (bool, string)
 		return false, "MISSING_SETTLEMENT"
 	}
 
+	// check settled settlements for mismatch, pending alone is not an exception
+	var settledFound bool
+	var mismatchID string
+	var mismatchImpact int64
 	for _, s := range settlements {
+		status, _ := s["status"].(string)
+		if status != "SETTLED" {
+			continue
+		}
+		settledFound = true
 		var exp, act int64
 		switch v := s["expected_amount"].(type) {
+		case int:
+			exp = int64(v)
+		case int32:
+			exp = int64(v)
 		case int64:
 			exp = v
 		case float64:
@@ -79,6 +92,10 @@ func (w *Worker) Reconcile(ctx context.Context, paymentID string) (bool, string)
 			exp, _ = v.Int64()
 		}
 		switch v := s["actual_amount"].(type) {
+		case int:
+			act = int64(v)
+		case int32:
+			act = int64(v)
 		case int64:
 			act = v
 		case float64:
@@ -87,25 +104,38 @@ func (w *Worker) Reconcile(ctx context.Context, paymentID string) (bool, string)
 			act, _ = v.Int64()
 		}
 		if exp != act {
-			var sid string
 			if v, ok := s["settlement_id"].(string); ok {
-				sid = v
+				mismatchID = v
 			}
-			ids := []string{sid}
-			if w.hasOpenException(ctx, paymentID, "AMOUNT_MISMATCH") {
-				return false, "AMOUNT_MISMATCH"
-			}
-			_, err := w.Store.CreateException(ctx, paymentID, "AMOUNT_MISMATCH", exp-act, "amount mismatch", ids)
-			if err != nil {
-				log.Printf("reconcile mismatch exception failed: %v", err)
-			}
+			mismatchImpact = exp - act
+			break
+		}
+		// settled and matched => reconciled
+		return true, ""
+	}
+	if mismatchID != "" {
+		if w.hasOpenException(ctx, paymentID, "AMOUNT_MISMATCH") {
 			return false, "AMOUNT_MISMATCH"
 		}
+		_, err := w.Store.CreateException(ctx, paymentID, "AMOUNT_MISMATCH", mismatchImpact, "amount mismatch", []string{mismatchID})
+		if err != nil {
+			log.Printf("reconcile mismatch exception failed: %v", err)
+		}
+		return false, "AMOUNT_MISMATCH"
 	}
+	if settledFound {
+		return true, ""
+	}
+	// no settled yet, only pending or none (already handled missing above) => not yet an exception
 	return true, ""
 }
 
 func (w *Worker) hasOpenException(ctx context.Context, paymentID, typ string) bool {
+	if w.Store.Pool != nil {
+		var exists string
+		err := w.Store.Pool.QueryRow(ctx, `SELECT exception_id FROM exceptions WHERE payment_id=$1 AND type=$2 AND status='OPEN' LIMIT 1`, paymentID, typ).Scan(&exists)
+		return err == nil
+	}
 	list, err := w.Store.ListExceptions(ctx)
 	if err != nil {
 		return false

@@ -4,11 +4,12 @@ import "context"
 
 // EvidenceBundle is what deterministic code gives to AI — never raw money state.
 type EvidenceBundle struct {
-	PaymentID string   `json:"payment_id"`
-	Events    []string `json:"events"`      // event_ids
+	PaymentID   string   `json:"payment_id"`
+	Amount      int64    `json:"amount"`
+	Events      []string `json:"events"`      // event_ids
 	Settlements []string `json:"settlements"` // settlement_ids
-	LedgerIDs []string `json:"ledger_ids"`
-	Exception string `json:"exception"`
+	LedgerIDs   []string `json:"ledger_ids"`
+	Exception   string   `json:"exception"`
 }
 
 type Investigation struct {
@@ -36,6 +37,10 @@ func (m *MockInvestigator) Investigate(_ context.Context, b EvidenceBundle) (Inv
 			CanAutoResolve: false,
 		}, nil
 	}
+	impact := b.Amount
+	if impact == 0 {
+		impact = 100000
+	}
 	// missing settlement: no S ids but has E ids
 	if len(b.Settlements) == 0 && len(b.Events) > 0 {
 		evidence := b.Events
@@ -44,8 +49,8 @@ func (m *MockInvestigator) Investigate(_ context.Context, b EvidenceBundle) (Inv
 		}
 		return Investigation{
 			Finding:          "MISSING_SETTLEMENT",
-			FinancialImpact:  100000,
-			LikelyCause:      "settlement receipt missing for captured payment — ledger variance ₹1000, receipt S missing",
+			FinancialImpact:  impact,
+			LikelyCause:      "settlement receipt missing for captured payment — ledger variance, receipt S missing",
 			Evidence:         evidence,
 			RecommendedAction: "check settlement receipt S and ledger page L — reconcile or raise manual settlement",
 			Confidence:       "HIGH",
@@ -56,8 +61,8 @@ func (m *MockInvestigator) Investigate(_ context.Context, b EvidenceBundle) (Inv
 	if len(b.Settlements) > 0 {
 		return Investigation{
 			Finding:          "AMOUNT_MISMATCH",
-			FinancialImpact:  100000,
-			LikelyCause:      "settlement amount variance — expected ₹1000 vs actual ₹0, ledger folio mismatch",
+			FinancialImpact:  impact,
+			LikelyCause:      "settlement amount variance — expected vs actual mismatch, ledger folio variance",
 			Evidence:         b.Settlements,
 			RecommendedAction: "verify settlement receipt and ledger entries L, correct actual_amount or re-batch",
 			Confidence:       "HIGH",

@@ -5,10 +5,10 @@ down:
 	docker compose down -v
 
 migrate:
-	docker compose exec postgres psql -U hisab -d hisab -f /migrations/0001_init.sql
+	docker compose exec postgres sh -c 'for f in /migrations/*.sql; do echo "==> $$f"; psql -U hisab -d hisab -f $$f; done'
 
 migrate-local:
-	psql "$(DATABASE_URL)" -f migrations/0001_init.sql
+	for f in migrations/*.sql; do echo "==> $$f"; psql "$(DATABASE_URL)" -f $$f; done
 
 test:
 	go vet ./...

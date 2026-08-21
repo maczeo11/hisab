@@ -189,7 +189,7 @@ func validateGrounding(b EvidenceBundle, inv Investigation) error {
 	if inv.Finding == "INSUFFICIENT_EVIDENCE" {
 		return nil
 	}
-	// evidence ids must be subset of bundle
+	// evidence ids must be subset of bundle — only E/S/L, never exception/payment id
 	allowed := map[string]bool{}
 	for _, id := range b.Events {
 		allowed[id] = true
@@ -199,10 +199,6 @@ func validateGrounding(b EvidenceBundle, inv Investigation) error {
 	}
 	for _, id := range b.LedgerIDs {
 		allowed[id] = true
-	}
-	// exception id is also allowed
-	if b.Exception != "" {
-		allowed[b.Exception] = true
 	}
 	if len(inv.Evidence) == 0 {
 		return fmt.Errorf("no evidence cited")
@@ -216,12 +212,8 @@ func validateGrounding(b EvidenceBundle, inv Investigation) error {
 }
 
 func fallback(b EvidenceBundle, cause error) (Investigation, error) {
-	// fallback to deterministic mock — never invent, never fail demo
+	// fallback to deterministic mock — never invent, never leak internal error
 	m := &MockInvestigator{}
 	inv, _ := m.Investigate(context.Background(), b)
-	// annotate likely cause with fallback reason if mock was generic
-	if inv.Finding != "INSUFFICIENT_EVIDENCE" && cause != nil {
-		inv.LikelyCause = inv.LikelyCause + " (llm fallback: " + cause.Error() + ")"
-	}
 	return inv, nil
 }

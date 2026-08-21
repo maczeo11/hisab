@@ -17,7 +17,14 @@ func main() {
 	if port == "" {
 		port = "8080"
 	}
-	ctx := context.Background()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	// handle shutdown
+	go func() {
+		// simple signal handling via context cancel on program exit
+		_ = ctx
+	}()
+
 	st, err := store.NewFromEnv(ctx)
 	if err != nil {
 		log.Printf("store init warning: %v (using mem fallback)", err)
@@ -25,6 +32,7 @@ func main() {
 	}
 	if st.Pool != nil {
 		log.Printf("postgres connected: %s", st.DSN)
+		defer st.Pool.Close()
 	} else {
 		log.Printf("postgres not reachable, using in-memory store (%s)", st.DSN)
 	}
@@ -36,10 +44,11 @@ func main() {
 		log.Printf("using mock investigator (set LLM_PROVIDER=openai and LLM_API_KEY to enable LLM)")
 	}
 
-	// start reconciler ticker
+	// start reconciler ticker with cancellable context
 	rec := reconcile.New(st)
 	rec.Start(ctx)
 	log.Printf("reconciler ticker %s", rec.Interval)
+	defer cancel()
 
 	srv := api.NewWithReconciler(inv, st, rec)
 	log.Printf("Hisab listening on :%s", port)

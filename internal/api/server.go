@@ -108,7 +108,12 @@ type eventReq struct {
 }
 
 func (s *Server) handlePostEvent(w http.ResponseWriter, r *http.Request) {
-	body, _ := io.ReadAll(r.Body)
+	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
+	body, err := io.ReadAll(r.Body)
+	if err != nil {
+		http.Error(w, "read error: "+err.Error(), 400)
+		return
+	}
 	var req eventReq
 	if err := json.Unmarshal(body, &req); err != nil {
 		http.Error(w, "bad json: "+err.Error(), 400)
@@ -118,9 +123,24 @@ func (s *Server) handlePostEvent(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "event_id, payment_id, event_type required", 400)
 		return
 	}
+	if req.Amount < 0 {
+		http.Error(w, "amount must be >=0", 400)
+		return
+	}
+	validSources := map[string]bool{"GATEWAY": true, "MERCHANT": true, "SETTLEMENT": true, "LEDGER": true}
+	if req.Source != "" && !validSources[req.Source] {
+		http.Error(w, "invalid source", 400)
+		return
+	}
+	validTypes := map[string]bool{"INITIATED": true, "AUTHORIZED": true, "CAPTURED": true, "SETTLEMENT_PENDING": true, "SETTLED": true, "REFUNDED": true, "FAILED": true}
+	if !validTypes[req.EventType] {
+		http.Error(w, "invalid event_type", 400)
+		return
+	}
 	et, err := time.Parse(time.RFC3339, req.EventTime)
 	if err != nil {
-		et = time.Now()
+		http.Error(w, "bad event_time: RFC3339 required", 400)
+		return
 	}
 	ev := store.Event{
 		EventID: req.EventID, PaymentID: req.PaymentID, Source: req.Source,
@@ -210,6 +230,16 @@ func (s *Server) handleInvestigate(w http.ResponseWriter, r *http.Request) {
 	var bundle ai.EvidenceBundle
 	enrichBundle := func(paymentID string, b *ai.EvidenceBundle) {
 		if data, err := s.Store.Timeline(r.Context(), paymentID); err == nil {
+			// amount for impact
+			if p, ok := data["payment"].(store.Payment); ok {
+				b.Amount = p.Amount
+			} else if pm, ok := data["payment"].(map[string]any); ok {
+				if amt, ok := pm["amount"].(int64); ok {
+					b.Amount = amt
+				} else if amt, ok := pm["amount"].(float64); ok {
+					b.Amount = int64(amt)
+				}
+			}
 			if sess, ok := data["settlements"].([]map[string]any); ok {
 				for _, ss := range sess {
 					if sid, ok := ss["settlement_id"].(string); ok {
@@ -230,7 +260,12 @@ func (s *Server) handleInvestigate(w http.ResponseWriter, r *http.Request) {
 		bundle.PaymentID = exc.PaymentID
 		bundle.Exception = exc.ExceptionID
 		bundle.Events = exc.EvidenceIDs
+		bundle.Amount = exc.FinancialImpact
 		enrichBundle(exc.PaymentID, &bundle)
+		// ensure amount is at least exception impact if not set
+		if bundle.Amount == 0 {
+			bundle.Amount = exc.FinancialImpact
+		}
 	} else {
 		data, err := s.Store.Timeline(r.Context(), id)
 		if err == nil {
