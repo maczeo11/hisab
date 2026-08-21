@@ -179,8 +179,9 @@ func (s *Store) ingestPG(ctx context.Context, e Event, raw []byte, hash string) 
 			jsonRaw(map[string]string{"status": string(target)}))
 	}
 
-	// ensure settlement row exists for CAPTURED+ (lean mode)
-	if e.EventType == "CAPTURED" || e.EventType == "SETTLEMENT_PENDING" || e.EventType == "SETTLED" {
+	// settlement rows are created only by settlement system (SETTLEMENT_PENDING/SETTLED)
+	// CAPTURED alone should leave settlements empty so reconciler can flag MISSING_SETTLEMENT
+	if e.EventType == "SETTLEMENT_PENDING" || e.EventType == "SETTLED" {
 		var sid string
 		err = tx.QueryRow(ctx, `SELECT settlement_id FROM settlements WHERE payment_id=$1`, e.PaymentID).Scan(&sid)
 		if err == pgx.ErrNoRows {
@@ -193,9 +194,10 @@ func (s *Store) ingestPG(ctx context.Context, e Event, raw []byte, hash string) 
 			tx.Exec(ctx, `INSERT INTO settlements(settlement_id, payment_id, expected_amount, actual_amount, status) VALUES($1,$2,$3,$4,$5)`,
 				"B"+uuid.NewString()[:8], e.PaymentID, e.Amount, actual, status)
 		} else if err == nil {
-			// update settlement on SETTLED
 			if e.EventType == "SETTLED" {
 				tx.Exec(ctx, `UPDATE settlements SET actual_amount=$1, status='SETTLED', settled_at=now() WHERE payment_id=$2`, e.Amount, e.PaymentID)
+			} else if e.EventType == "SETTLEMENT_PENDING" {
+				tx.Exec(ctx, `UPDATE settlements SET expected_amount=$1, status='PENDING' WHERE payment_id=$2`, e.Amount, e.PaymentID)
 			}
 		}
 	}
@@ -256,8 +258,8 @@ func (s *Store) ingestMem(e Event, hash string) (int, string) {
 	s.memEvents[e.PaymentID][e.EventID] = true
 	s.memHashes[hash] = true
 
-	// settlement lean
-	if e.EventType == "CAPTURED" || e.EventType == "SETTLEMENT_PENDING" || e.EventType == "SETTLED" {
+	// settlement lean (mem)
+	if e.EventType == "SETTLEMENT_PENDING" || e.EventType == "SETTLED" {
 		if _, ok := s.memSettle[e.PaymentID]; !ok {
 			actual := int64(0)
 			status := "PENDING"
@@ -270,6 +272,10 @@ func (s *Store) ingestMem(e Event, hash string) (int, string) {
 			st := s.memSettle[e.PaymentID]
 			st.ActualAmount = e.Amount
 			st.Status = "SETTLED"
+		} else if e.EventType == "SETTLEMENT_PENDING" {
+			st := s.memSettle[e.PaymentID]
+			st.ExpectedAmount = e.Amount
+			st.Status = "PENDING"
 		}
 	}
 	return 202, "accepted"

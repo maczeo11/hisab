@@ -15,7 +15,7 @@ type Worker struct {
 }
 
 func New(s *store.Store) *Worker {
-	return &Worker{Store: s, Interval: 30 * time.Second}
+	return &Worker{Store: s, Interval: 10 * time.Second}
 }
 
 // Reconcile checks expected vs actual for a payment and creates exception if needed.

@@ -38,6 +38,7 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("GET /exceptions", s.handleListExceptions)
 	mux.HandleFunc("GET /exceptions/{id}", s.handleGetException)
 	mux.HandleFunc("POST /exceptions/{id}/investigate", s.handleInvestigate)
+	mux.HandleFunc("POST /reconcile/{id}", s.handleReconcile)
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(map[string]string{"status": "ok"})
@@ -108,8 +109,8 @@ func (s *Server) handlePostEvent(w http.ResponseWriter, r *http.Request) {
 		ev.Source = "GATEWAY"
 	}
 	code, msg := s.Store.IngestEvent(r.Context(), ev, body)
-	// trigger reconcile on CAPTURED+ events (async, non-blocking)
-	if s.Reconciler != nil && (req.EventType == "CAPTURED" || req.EventType == "SETTLEMENT_PENDING" || req.EventType == "SETTLED") {
+	// trigger reconcile on settlement events (CAPTURED missing is handled by ticker/manual reconcile)
+	if s.Reconciler != nil && (req.EventType == "SETTLEMENT_PENDING" || req.EventType == "SETTLED") {
 		go s.Reconciler.Reconcile(r.Context(), req.PaymentID)
 	}
 	w.Header().Set("Content-Type", "application/json")
@@ -150,6 +151,17 @@ func (s *Server) handleGetException(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(e)
+}
+
+func (s *Server) handleReconcile(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if s.Reconciler != nil {
+		ok, typ := s.Reconciler.Reconcile(r.Context(), id)
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(map[string]any{"payment_id": id, "reconciled": ok, "type": typ})
+		return
+	}
+	http.Error(w, "reconciler not configured", 500)
 }
 
 func (s *Server) handleInvestigate(w http.ResponseWriter, r *http.Request) {
