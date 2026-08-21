@@ -32,6 +32,35 @@ make test      # go test ./...
 API: `POST /events`, `GET /payments/:id/timeline`, `POST /exceptions/:id/investigate`
 UI: open `web/index.html` or `http://localhost:8080/` (serves static later)
 
+## LLM via API key (optional)
+
+Mock is default — no keys needed, tests pass offline.
+
+To use a real model (OpenAI compatible — OpenAI, Groq, OpenRouter, Ollama):
+
+```
+cp .env.example .env
+# edit .env
+LLM_PROVIDER=openai
+LLM_API_KEY=sk-...
+LLM_MODEL=gpt-4o-mini
+LLM_BASE_URL=https://api.openai.com/v1   # change for Groq/Ollama
+```
+
+Or export:
+
+```
+$env:LLM_PROVIDER="openai"; $env:LLM_API_KEY="sk-..."; $env:LLM_MODEL="gpt-4o-mini"; go run ./cmd/server
+```
+
+Behavior: `POST /exceptions/:id/investigate` fetches the PG bundle (E/B/L ids) and calls the LLM. Grounding checks ensure every cited evidence id exists in the bundle; fallback is deterministic mock + `INSUFFICIENT_EVIDENCE` when weak. LLM never writes to DB.
+
+Docker:
+
+```
+LLM_PROVIDER=openai LLM_API_KEY=sk-... docker compose up --build
+```
+
 ## What we built / what we didn't
 
 Built: event ingestion, state machine, idempotency (event_id UNIQUE + payload_hash), reconcile worker, audit log, exception + evidence, mock AI investigator.

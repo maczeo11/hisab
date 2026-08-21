@@ -28,8 +28,12 @@ func main() {
 		log.Printf("postgres not reachable, using in-memory store (%s)", st.DSN)
 	}
 
-	var inv ai.Investigator = &ai.MockInvestigator{}
-	// TODO: switch to LLM when LLM_PROVIDER != mock
+	inv := ai.NewInvestigatorFromEnv()
+	if _, ok := inv.(*ai.LLMInvestigator); ok {
+		log.Printf("LLM investigator enabled: provider=%s model=%s base=%s", os.Getenv("LLM_PROVIDER"), os.Getenv("LLM_MODEL"), os.Getenv("LLM_BASE_URL"))
+	} else {
+		log.Printf("using mock investigator (set LLM_PROVIDER=openai and LLM_API_KEY to enable LLM)")
+	}
 
 	srv := api.New(inv, st)
 	log.Printf("Hisab listening on :%s", port)
