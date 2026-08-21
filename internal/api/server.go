@@ -48,10 +48,11 @@ func (s *Server) Routes() http.Handler {
 	// serve UI static files (handle both / and /web/ for tests)
 	mux.HandleFunc("GET /", s.handleIndex)
 	mux.HandleFunc("GET /index.html", s.handleIndex)
+	mux.HandleFunc("GET /crt.html", s.handleFile("web/crt.html"))
+	mux.HandleFunc("GET /brutalist.html", s.handleFile("web/brutalist.html"))
 	mux.HandleFunc("GET /web/", func(w http.ResponseWriter, r *http.Request) {
-		// try web dir relative to repo root or package dir
-		for _, d := range []string{"web", "../../web"} {
-			if _, err := http.Dir(".").Open(d + "/index.html"); err == nil {
+		for _, d := range []string{"web", "../../web", "/web", "/app/web"} {
+			if _, err := http.Dir(d).Open("index.html"); err == nil {
 				http.StripPrefix("/web/", http.FileServer(http.Dir(d))).ServeHTTP(w, r)
 				return
 			}
@@ -61,14 +62,29 @@ func (s *Server) Routes() http.Handler {
 	return mux
 }
 
+func (s *Server) handleFile(path string) func(http.ResponseWriter, *http.Request) {
+	return func(w http.ResponseWriter, r *http.Request) {
+		for _, p := range []string{path, "../../" + path, "./" + path, "/" + path, "/app/" + path} {
+			if _, err := http.Dir("/").Open("/" + path); err == nil {
+				http.ServeFile(w, r, "/"+path)
+				return
+			}
+			if _, err := http.Dir(".").Open(p); err == nil {
+				http.ServeFile(w, r, p)
+				return
+			}
+		}
+		http.NotFound(w, r)
+	}
+}
+
 func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Path != "/" && r.URL.Path != "/index.html" {
 		http.NotFound(w, r)
 		return
 	}
-	// try multiple locations (local, go test, docker)
 	for _, p := range []string{"web/index.html", "../../web/index.html", "./web/index.html", "/web/index.html", "/app/web/index.html"} {
-		if _, err := http.Dir("/").Open(p[1:]); err == nil { // absolute
+		if _, err := http.Dir("/").Open(p[1:]); err == nil {
 			http.ServeFile(w, r, p)
 			return
 		}
@@ -77,7 +93,6 @@ func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	// fallback: inline minimal
 	w.Header().Set("Content-Type", "text/html")
 	w.Write([]byte("<html>Hisab — see /web/index.html — API is at /health</html>"))
 }

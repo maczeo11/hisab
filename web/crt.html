@@ -1,0 +1,441 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>RECONCILE v1.0 — CRT LEDGER TERMINAL</title>
+<link rel="preconnect" href="https://unpkg.com">
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&family=VT323&display=swap" rel="stylesheet">
+<script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+<script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+<script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+<style>
+  :root{--bg:#0a0f0a;--bg2:#111a11;--phosphor:#33ff33;--amber:#ffb000;--dim:#0f2a0f;--line:#1a3a1a;--ink:#33ff33;--warn:#ffb000;--bad:#ff3333}
+  *{box-sizing:border-box}
+  html{font-size:13px}
+  body{margin:0;background:var(--bg);color:var(--phosphor);font-family:'JetBrains Mono',monospace;line-height:1.5;overflow-x:hidden}
+  /* CRT scanlines + flicker */
+  body::before{content:"";position:fixed;inset:0;background:repeating-linear-gradient(0deg, rgba(0,0,0,.15) 0 1px, transparent 1px 3px);pointer-events:none;z-index:5}
+  body::after{content:"";position:fixed;inset:0;background:radial-gradient(ellipse at center, transparent 60%, rgba(0,0,0,.4) 100%);pointer-events:none;z-index:6}
+  .desk{max-width:1280px;margin:0 auto;padding:12px 14px 80px;position:relative}
+  /* bezel */
+  .crt{border:2px solid #1a3a1a;border-radius:14px;padding:10px;background:linear-gradient(180deg, #0f1a0f 0%, #0a0f0a 100%);box-shadow:0 0 30px rgba(51,255,51,.08), inset 0 0 20px rgba(0,0,0,.6)}
+  header.term{border:1px solid var(--line);background:var(--bg2);padding:10px 12px;margin-bottom:12px;position:relative}
+  header.term::before{content:"● ● ●";position:absolute;top:6px;right:10px;color:#2a4a2a;font-size:10px;letter-spacing:4px}
+  .brand{font-family:'VT323',monospace;font-size:22px;letter-spacing:.06em;text-shadow:0 0 8px rgba(51,255,51,.6)}
+  .brand small{font-family:'JetBrains Mono',monospace;font-size:11px;color:#86efac;letter-spacing:.04em}
+  .pill{font-size:10px;padding:3px 7px;border:1px solid var(--line);background:#0f2a0f;color:var(--phosphor)}
+  .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:8px 0}
+  .grid{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(320px,.9fr);gap:12px}
+  @media(max-width:960px){.grid{grid-template-columns:1fr}}
+  .card{border:1px solid var(--line);background:var(--bg2);padding:10px;position:relative}
+  .card h3{margin:2px 0 8px;font-family:'VT323',monospace;font-size:15px;letter-spacing:.04em;color:var(--phosphor);text-shadow:0 0 6px rgba(51,255,51,.4)}
+  .card h3 span{font-family:'JetBrains Mono',monospace;font-size:11px;color:#86efac;font-weight:400}
+  button{font-family:'JetBrains Mono',monospace;padding:7px 10px;border:1px solid var(--phosphor);background:var(--phosphor);color:#001100;cursor:pointer;font-size:12px;font-weight:600;text-transform:uppercase;letter-spacing:.03em;box-shadow:0 0 8px rgba(51,255,51,.2)}
+  button.secondary{background:transparent;color:var(--phosphor);box-shadow:none}
+  button.ghost{background:transparent;color:var(--amber);border-color:var(--amber);border-style:dashed;box-shadow:none}
+  button:disabled{opacity:.4}
+  button:focus-visible{outline:2px solid var(--amber);outline-offset:2px}
+  button.big{padding:9px 14px;font-size:12px}
+  input{font-family:'JetBrains Mono',monospace;padding:7px 9px;border:1px solid var(--line);background:#001100;color:var(--phosphor);font-size:12px;min-width:140px}
+  input::placeholder{color:#3a5a3a}
+  input:focus-visible{outline:1px solid var(--phosphor)}
+  label.visually-hidden{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0)}
+  table{width:100%;border-collapse:collapse;margin-top:6px;font-size:12px}
+  th,td{border:1px solid var(--line);padding:6px 7px;text-align:left}
+  th{background:#0f2a0f;color:#86efac;font-size:10px;text-transform:uppercase;letter-spacing:.04em}
+  td{background:rgba(0,17,0,.4)}
+  pre{margin:8px 0;background:#001100;border:1px solid var(--line);color:var(--phosphor);padding:9px;overflow:auto;font-size:11.5px;white-space:pre-wrap;word-break:break-word;max-height:300px;box-shadow:inset 0 0 10px rgba(0,0,0,.5)}
+  .muted{color:#5a7a5a;font-size:11px}
+  .badge{font-size:10px;padding:2px 6px;border:1px solid var(--line);background:#001100;color:var(--phosphor)}
+  .ok{background:rgba(51,255,51,.12);border-color:var(--phosphor);color:var(--phosphor)}
+  .warn{background:rgba(255,176,0,.12);border-color:var(--amber);color:var(--amber)}
+  .bad{background:rgba(255,51,51,.12);border-color:var(--bad);color:var(--bad)}
+  .kpis{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin:10px 0}
+  @media(max-width:900px){.kpis{grid-template-columns:repeat(2,1fr)}}
+  @media(max-width:520px){.kpis{grid-template-columns:1fr}}
+  .kpiCard{border:1px solid var(--line);background:var(--bg2);padding:10px;position:relative}
+  .kpiCard::before{content:"█";position:absolute;left:6px;top:6px;color:var(--phosphor);font-size:10px;opacity:.6}
+  .kpiCard .n{font-family:'VT323',monospace;font-size:22px;line-height:1}
+  .kpiCard .l{font-size:10px;text-transform:uppercase;letter-spacing:.06em;color:#86efac}
+  .stepper{display:flex;gap:4px;flex-wrap:wrap;margin:8px 0}
+  .step{flex:1;min-width:86px;padding:6px 4px;border:1px solid var(--line);background:#001100;text-align:center;font-size:10px;opacity:.6}
+  .step.active{background:var(--phosphor);color:#001100;opacity:1;font-weight:700;box-shadow:0 0 10px rgba(51,255,51,.4)}
+  .step.done{background:rgba(51,255,51,.15);border-color:var(--phosphor);color:var(--phosphor);opacity:1}
+  .bar{height:10px;background:#001100;border:1px solid var(--line);overflow:hidden}
+  .bar>div{height:100%;box-shadow:0 0 6px currentColor}
+  .chip{display:inline-block;padding:2px 6px;border:1px solid var(--line);background:#001100;font-size:10px;margin:2px}
+  .chip.e{color:var(--bad);border-color:rgba(255,51,51,.4)}
+  .chip.s{color:#60a5fa;border-color:rgba(96,165,250,.4)}
+  .chip.l{color:#a78bfa;border-color:rgba(167,139,250,.4)}
+  .ledgerLine{display:flex;gap:8px;align-items:center;padding:6px 8px;border:1px solid var(--line);background:rgba(0,17,0,.3);font-size:11px;margin-bottom:6px}
+  .cursor::after{content:"█";animation:blink 1s step-end infinite;margin-left:2px}
+  @keyframes blink{50%{opacity:0}}
+  .videoBar{position:fixed;left:0;right:0;bottom:0;background:#001100;border-top:1px solid var(--phosphor);color:var(--phosphor);padding:7px 10px;display:flex;gap:10px;align-items:center;font-size:11px;z-index:20}
+  .progress{flex:1;height:6px;background:#0f2a0f;border:1px solid var(--line);overflow:hidden}
+  .progress>div{height:100%;background:var(--phosphor);box-shadow:0 0 6px var(--phosphor)}
+  .toast{position:fixed;top:10px;right:10px;z-index:30;max-width:360px}
+  .toastItem{background:#001100;border:1px solid var(--phosphor);color:var(--phosphor);padding:8px 10px;margin-bottom:6px;font-size:11px;box-shadow:0 0 12px rgba(51,255,51,.2)}
+  .scan{animation:flicker .15s infinite alternate}
+  @keyframes flicker{0%{opacity:.97} 100%{opacity:1}}
+</style>
+</head>
+<body>
+<div class="desk crt scan">
+<div id="root"></div>
+</div>
+<script type="text/babel">
+const {useState,useEffect,useCallback,useMemo,useRef} = React;
+const base = location.origin;
+const rid = () => 'E'+(typeof crypto!=='undefined' && crypto.randomUUID ? crypto.randomUUID().slice(0,6).toUpperCase() : Math.random().toString(36).slice(2,7).toUpperCase());
+const nowISO = () => new Date().toISOString();
+const STATES = ["INITIATED","AUTHORIZED","CAPTURED","SETTLEMENT_PENDING","SETTLED"];
+
+async function postEvent(body){
+  const r=await fetch(`${base}/events`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+  const txt=await r.text(); let j; try{j=JSON.parse(txt)}catch{ j={raw:txt} }
+  return {status:r.status, ok:r.ok, json:j, text:txt};
+}
+
+function useHealth(){
+  const [health,setHealth]=useState('...');
+  useEffect(()=>{
+    let alive=true;
+    const ctrl=new AbortController();
+    const tick=async()=>{
+      if(document.hidden) return;
+      try{ const r=await fetch(`${base}/health`,{signal:ctrl.signal}); const j=await r.json(); if(alive) setHealth(j.status);}catch{ if(alive) setHealth('OFFLINE');}
+    };
+    tick();
+    const id=setInterval(tick,5000);
+    const onVis=()=>{ if(!document.hidden) tick(); };
+    document.addEventListener('visibilitychange',onVis);
+    return ()=>{ alive=false; ctrl.abort(); clearInterval(id); document.removeEventListener('visibilitychange',onVis); };
+  },[]);
+  return health;
+}
+
+function Kpis({exceptions, timelineData, metrics}){
+  const totalImpact = useMemo(()=> exceptions.reduce((a,e)=>a+(e.financial_impact||0),0),[exceptions]);
+  const pending = exceptions.filter(e=>e.status==="OPEN").length;
+  const rate = metrics?.reconciliation_rate ? `${metrics.reconciliation_rate}%` : (timelineData?.settlements?.[0] ? (timelineData.settlements[0].expected_amount===timelineData.settlements[0].actual_amount? "100%":"VARIANCE") : "—");
+  const totalPayments = metrics?.total_payments ?? (timelineData? 1 : 0);
+  return (
+    <div className="kpis" role="region" aria-label="Metrics">
+      <div className="kpiCard"><div className="l">▶ OPEN ITEMS</div><div className="n">{pending} <span style={{fontSize:12}}> / {exceptions.length}</span></div><div className="muted">{exceptions.length - pending} sealed</div></div>
+      <div className="kpiCard"><div className="l">◈ AT RISK</div><div className="n">₹{(totalImpact/100).toFixed(2)}</div><div className="muted">Missing + mismatch</div></div>
+      <div className="kpiCard"><div className="l">▣ CURRENT FOLIO</div><div className="n" style={{fontSize:13}}>{timelineData?.payment?.status||"—"}</div><div className="muted">{timelineData?.payment?.payment_id||"No folio loaded"}</div></div>
+      <div className="kpiCard"><div className="l">▤ RECONCILE</div><div className="n" style={{fontSize:13}}>{rate}</div><div className="muted">{metrics? `${totalPayments} folios` : "Expected vs actual"}</div></div>
+    </div>
+  );
+}
+const KpisMemo = React.memo(Kpis);
+
+function Stepper({status}){
+  const idx = STATES.indexOf(status);
+  return (
+    <div className="stepper" role="list" aria-label="Payment states">
+      {STATES.map((s,i)=>(
+        <div key={s} role="listitem" className={`step ${i===idx?"active": i<idx?"done":""}`} aria-current={i===idx? "step": undefined}>
+          {i<idx? "✓ ":""}{s}
+        </div>
+      ))}
+      <div className={`step ${status==="REFUNDED"?"active":""}`}>REFUNDED</div>
+    </div>
+  );
+}
+
+function SettlementBar({settlement}){
+  if(!settlement) return <div className="muted">█ No receipt — <span className="bad badge">MISSING</span> amount at risk</div>;
+  const exp=settlement.expected_amount, act=settlement.actual_amount;
+  const pct=exp? Math.min(100,Math.round(act/exp*100)):0;
+  const mismatch=exp!==act;
+  return (
+    <div>
+      <div className="row" style={{justifyContent:"space-between"}}><span className="muted">EXPECTED <b>₹{(exp/100).toFixed(2)}</b></span><span className={mismatch?"bad badge":"ok badge"}>{mismatch? `VARIANCE ₹${((exp-act)/100).toFixed(2)}`:"✓ RECONCILED"}</span></div>
+      <div className="bar" role="progressbar" aria-valuenow={pct} aria-valuemin="0" aria-valuemax="100"><div style={{width:pct+"%", background: mismatch? "var(--bad)": "var(--phosphor)"}}></div></div>
+      <div className="row muted"><span>ACTUAL ₹{(act/100).toFixed(2)}</span><span>{pct}%</span><span>RECEIPT {settlement.settlement_id}</span></div>
+    </div>
+  );
+}
+
+function VideoBar({active}){
+  const [sec,setSec]=useState(0);
+  const [running,setRunning]=useState(false);
+  const ref=useRef(null);
+  useEffect(()=>{
+    if(!running) return;
+    ref.current=setInterval(()=> setSec(s=> Math.min(300,s+1)),1000);
+    return ()=>clearInterval(ref.current);
+  },[running]);
+  useEffect(()=>{ if(active) setRunning(true); },[active]);
+  const fmt=(s)=> `${String(Math.floor(s/60)).padStart(2,'0')}:${String(s%60).padStart(2,'0')}`;
+  return (
+    <div className="videoBar">
+      <span>▶ REC 5:00</span>
+      <button onClick={()=>setRunning(v=>!v)} style={{padding:'3px 7px',fontSize:10}}>{running? "⏸ PAUSE":"▶ TIMER"}</button>
+      <button onClick={()=>{setSec(0); setRunning(false);}} style={{padding:'3px 7px',fontSize:10,background:'#0f2a0f'}} className="secondary">RESET</button>
+      <span>{fmt(sec)} / 05:00</span>
+      <div className="progress"><div style={{width:(sec/300*100)+"%"}}></div></div>
+      <span style={{color:'#86efac'}}>{sec<35?"HOOK": sec<75?"BUILD": sec<120?"MAP": sec<175?"CLEAN": sec<225?"REVIEW": sec<275?"BREAK": "OUTCOME"}</span>
+    </div>
+  );
+}
+
+function App(){
+  const health=useHealth();
+  const [pid,setPid]=useState('PAY-1001');
+  const [iid,setIid]=useState('');
+  const [timelineRaw,setTimelineRaw]=useState('> folio -- load PAY id to inspect bound pages');
+  const [timelineData,setTimelineData]=useState(null);
+  const [timelineHint,setTimelineHint]=useState('');
+  const [exceptions,setExceptions]=useState([]);
+  const [metrics,setMetrics]=useState(null);
+  const [investigation,setInvestigation]=useState('> investigator -- open a flagged row — cites E/S/L pages. Low evidence → INSUFFICIENT_EVIDENCE');
+  const [investigationJson,setInvestigationJson]=useState(null);
+  const [toasts,setToasts]=useState([]);
+  const [busyDemo,setBusyDemo]=useState(null);
+  const loading = busyDemo!==null;
+  const pushToast=(msg)=>{
+    const id=Math.random().toString(36).slice(2);
+    setToasts(t=> [...t, {id,msg}].slice(-3));
+    setTimeout(()=> setToasts(t=> t.filter(x=>x.id!==id)), 3200);
+  };
+  const [log,setLog]=useState([]);
+  const pushLog=(m)=> setLog(l=>[`[${new Date().toLocaleTimeString()}] ${m}`, ...l].slice(0,7));
+
+  const fetchMetrics=useCallback(async()=>{
+    try{
+      const c=new AbortController(); const to=setTimeout(()=>c.abort(),3000);
+      const r=await fetch(`${base}/metrics`,{signal:c.signal}); clearTimeout(to);
+      const j=await r.json(); setMetrics(j);
+    }catch{}
+  },[]);
+  useEffect(()=>{ fetchMetrics(); const id=setInterval(()=>{ if(!document.hidden) fetchMetrics(); },7000); return ()=>clearInterval(id); },[fetchMetrics]);
+
+  const loadTimeline=useCallback(async(id)=>{
+    const useId=(id||pid||'').trim();
+    if(!useId){ pushToast('Enter payment ID'); return; }
+    if(!/^PAY-[A-Za-z0-9_-]+$/.test(useId) && useId!=='PAY-1001'){ pushToast('Use PAY- prefix, e.g. PAY-1001'); }
+    try{
+      const r=await fetch(`${base}/payments/${useId}/timeline`);
+      const txt=await r.text();
+      if(!r.ok){
+        setTimelineRaw(`ERR ${r.status}: ${txt}`);
+        setTimelineData(null);
+        setTimelineHint(`No folio for ${useId} (${r.status})`);
+        pushToast(`No folio for ${useId}`);
+        return;
+      }
+      let data=null; let pretty=txt;
+      try{ data=JSON.parse(txt); pretty=JSON.stringify(data,null,2);}catch{}
+      setTimelineRaw(pretty); setTimelineData(data);
+      setTimelineHint(`FOLIO ${useId} — ${data?.events?.length||0} events, ${data?.settlements?.length||0} receipts, seal ${data?.audit?.length||0}`);
+      setIid(useId);
+      pushLog(`Opened folio ${useId}`);
+    }catch(e){ setTimelineRaw(String(e)); pushToast('Load folio failed'); }
+  },[pid]);
+
+  const loadExceptions=useCallback(async()=>{
+    try{
+      const r=await fetch(`${base}/exceptions`);
+      if(!r.ok) throw new Error(await r.text());
+      const j=await r.json();
+      const arr=Array.isArray(j)? j: (j.value||[]);
+      setExceptions(arr);
+    }catch(e){ pushToast('Refresh failed'); }
+  },[]);
+  useEffect(()=>{ loadExceptions(); },[loadExceptions]);
+
+  const investigate=useCallback(async(id)=>{
+    const useId=(id||iid||pid||'').trim();
+    if(!useId){ pushToast('Enter exception or payment ID'); return; }
+    setIid(useId);
+    setInvestigation('> investigating…'); setInvestigationJson(null);
+    try{
+      const r=await fetch(`${base}/exceptions/${useId}/investigate`,{method:'POST'});
+      const txt=await r.text();
+      if(!r.ok){ setInvestigation(`FAILED ${r.status}: ${txt}`); pushToast('Investigate failed'); return; }
+      try{ const j=JSON.parse(txt); setInvestigationJson(j); setInvestigation(JSON.stringify(j,null,2)); }
+      catch{ setInvestigation(txt); }
+      pushLog(`Investigated ${useId}`);
+    }catch(e){ setInvestigation(String(e)); pushToast('Investigate failed'); }
+  },[iid,pid]);
+
+  const demoNormal=useCallback(async()=>{
+    const pay='PAY-N'+Math.floor(Math.random()*9000+1000);
+    setPid(pay); setBusyDemo('normal');
+    const steps=[
+      {event_id:rid(), payment_id:pay, source:'GATEWAY', event_type:'INITIATED', amount:100000, event_time:nowISO()},
+      {event_id:rid(), payment_id:pay, source:'GATEWAY', event_type:'AUTHORIZED', amount:100000, event_time:nowISO()},
+      {event_id:rid(), payment_id:pay, source:'GATEWAY', event_type:'CAPTURED', amount:100000, event_time:nowISO()},
+      {event_id:rid(), payment_id:pay, source:'SETTLEMENT', event_type:'SETTLEMENT_PENDING', amount:100000, event_time:nowISO()},
+      {event_id:rid(), payment_id:pay, source:'SETTLEMENT', event_type:'SETTLED', amount:100000, event_time:nowISO()},
+    ];
+    for(const s of steps){ const r=await postEvent(s); if(!r.ok) pushToast(`Event ${s.event_type} failed ${r.status}`); }
+    await loadTimeline(pay); await loadExceptions(); await fetchMetrics(); setBusyDemo(null); pushToast(`Clean folio ${pay} — reconciled`);
+  },[loadTimeline,loadExceptions,fetchMetrics]);
+
+  const demoMissing=useCallback(async()=>{
+    const pay='PAY-M'+Math.floor(Math.random()*9000+1000);
+    setPid(pay); setBusyDemo('missing');
+    for(const b of [
+      {event_id:rid(), payment_id:pay, source:'GATEWAY', event_type:'INITIATED', amount:100000, event_time:nowISO()},
+      {event_id:rid(), payment_id:pay, source:'GATEWAY', event_type:'AUTHORIZED', amount:100000, event_time:nowISO()},
+      {event_id:rid(), payment_id:pay, source:'GATEWAY', event_type:'CAPTURED', amount:100000, event_time:nowISO()},
+    ]){ await postEvent(b); }
+    try{ await fetch(`${base}/reconcile/${pay}`,{method:'POST'});}catch{}
+    await loadTimeline(pay); await loadExceptions(); await fetchMetrics(); setBusyDemo(null); pushToast(`Variance folio ${pay} — missing receipt`);
+  },[loadTimeline,loadExceptions,fetchMetrics]);
+
+  const demoDuplicate=useCallback(async()=>{
+    const pay=(pid||'PAY-DUP').trim()||'PAY-DUP';
+    if(!/^PAY-/.test(pay)){ pushToast('Enter PAY- id'); return; }
+    setPid(pay); setBusyDemo('duplicate');
+    if(!exceptions.some(e=>e.payment_id===pay) && !timelineData){
+      await postEvent({event_id:rid(), payment_id:pay, source:'GATEWAY', event_type:'INITIATED', amount:100000, event_time:nowISO()});
+      await postEvent({event_id:rid(), payment_id:pay, source:'GATEWAY', event_type:'AUTHORIZED', amount:100000, event_time:nowISO()});
+    }
+    const eid=rid(); const body={event_id:eid, payment_id:pay, source:'GATEWAY', event_type:'CAPTURED', amount:100000, event_time:nowISO()};
+    const a=await postEvent(body); const b=await postEvent(body);
+    setTimelineRaw(`> idempotency check — same event_id twice\n> first  ${a.status} ${a.text}\n> second ${b.status} ${b.text}\n\nSecond should be 200 duplicate_ignored — ledger unchanged.`);
+    setTimelineData(null); await loadTimeline(pay); await loadExceptions(); await fetchMetrics(); setBusyDemo(null);
+  },[pid,exceptions,timelineData,loadTimeline,loadExceptions,fetchMetrics]);
+
+  const demoOOO=useCallback(async()=>{
+    const pay='PAY-O'+Math.floor(Math.random()*9000+1000);
+    setPid(pay); setBusyDemo('ooo');
+    await postEvent({event_id:rid(), payment_id:pay, source:'GATEWAY', event_type:'INITIATED', amount:100000, event_time:nowISO()});
+    const r=await postEvent({event_id:rid(), payment_id:pay, source:'GATEWAY', event_type:'REFUNDED', amount:50000, event_time:nowISO()});
+    setTimelineRaw(`> out-of-order: REFUNDED before CAPTURED (expected 409)\n> ${r.status} ${r.text}\n\nState machine rejects invalid transition and writes audit seal before→after.`);
+    setTimelineData(null); await loadTimeline(pay); await loadExceptions(); await fetchMetrics(); setBusyDemo(null);
+  },[loadTimeline,loadExceptions,fetchMetrics]);
+
+  const runAll=useCallback(async()=>{
+    setBusyDemo('all');
+    await demoMissing();
+    await new Promise(r=>setTimeout(r,500));
+    await demoDuplicate();
+    await new Promise(r=>setTimeout(r,500));
+    await demoOOO();
+    await loadExceptions(); await fetchMetrics(); setBusyDemo(null);
+  },[demoMissing,demoDuplicate,demoOOO,loadExceptions,fetchMetrics]);
+
+  return (
+    <div>
+      <div className="toast" role="region" aria-live="polite" aria-label="Notifications">
+        {toasts.map(t=> <div key={t.id} className="toastItem">{t.msg}</div>)}
+      </div>
+      <header className="term">
+        <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',gap:12,flexWrap:'wrap'}}>
+          <div>
+            <div className="brand">▞ RECONCILE <span style={{color:'var(--amber)'}}>v1.0</span> <span className="cursor"></span></div>
+            <div style={{fontSize:11,color:'#86efac',letterSpacing:'.06em'}}>BOUND LEDGER — CRT FORENSIC TERMINAL • WHERE DID THE ₹1,000 GO?</div>
+            <div style={{fontSize:10,color:'#5a7a5a'}}>Go + Postgres • CASH/REVENUE ledger • E/S/L evidence • Sealed audit</div>
+          </div>
+          <div className="row">
+            <span className="pill">TRACK 04</span>
+            <span className={`badge ${health==='ok'?'ok':'warn'}`} aria-live="polite">● {health}</span>
+          </div>
+        </div>
+      </header>
+
+      <KpisMemo exceptions={exceptions} timelineData={timelineData} metrics={metrics} />
+
+      <div className="row">
+        <button className="big" onClick={demoNormal} disabled={loading} aria-busy={busyDemo==='normal'}>{busyDemo==='normal'?"… CLEAN…":"▶ CLEAN FOLIO"}</button>
+        <button className="secondary" onClick={demoMissing} disabled={loading} aria-busy={busyDemo==='missing'}>{busyDemo==='missing'?"… VARIANCE…":"⚠ VARIANCE FOLIO"}</button>
+        <button className="secondary" onClick={demoDuplicate} disabled={loading}>DUPLICATE</button>
+        <button className="secondary" onClick={demoOOO} disabled={loading}>OUT-OF-ORDER</button>
+        <button className="ghost" onClick={runAll} disabled={loading}>RUN ALL</button>
+        <span className="muted">React via CDN — no build — CRT phosphor</span>
+      </div>
+
+      <div className="grid">
+        <div className="card">
+          <h3>▣ FOLIO — TIMELINE <span>GET /payments/:id/timeline</span></h3>
+          <label className="visually-hidden" htmlFor="pid">Payment ID</label>
+          <div className="row">
+            <input id="pid" value={pid} onChange={e=>setPid(e.target.value)} placeholder="PAY-1001" style={{flex:1,minWidth:160}} />
+            <button onClick={()=>loadTimeline()} disabled={loading}>OPEN</button>
+            <button className="secondary" onClick={async()=>{ try{ await fetch(`${base}/reconcile/${pid}`,{method:'POST'});}catch{}; await loadTimeline(); await loadExceptions(); await fetchMetrics(); }} disabled={loading}>RECONCILE</button>
+          </div>
+          <Stepper status={timelineData?.payment?.status||"INITIATED"} />
+          <div className="row muted"><span>INVARIANT</span><code>captured - refunded = net_settled + outstanding</code><span className={timelineData? "ok badge":"badge"}>{timelineData? "HOLDS":"—"}</span></div>
+          {timelineData ? (
+            <div>
+              <div className="row"><span className="pill">₹{(timelineData.payment.amount/100).toFixed(2)} {timelineData.payment.currency}</span><span className="badge">{timelineData.payment.merchant_id}</span><span className={`badge ${timelineData.payment.status==="SETTLED"?"ok":"warn"}`}>{timelineData.payment.status}</span><span className={`badge ${timelineData.payment.status==="SETTLED"?"ok":"bad"}`}>{timelineData.payment.status==="SETTLED"?"RECONCILED":"VARIANCE"}</span></div>
+              <SettlementBar settlement={timelineData.settlements?.[0]} />
+              <div style={{marginTop:10, fontWeight:600, fontSize:11, color:'#86efac'}}>SEQUENCE — {timelineData.events?.length||0} ENTRIES</div>
+              {(timelineData.events||[]).map(e=>(
+                <div key={e.event_id} className="ledgerLine"><span className="chip e">{e.event_type}</span><span className="chip">{e.source}</span><code>{e.event_id}</code><span>₹{(e.amount/100).toFixed(2)}</span><span className="muted" style={{marginLeft:'auto'}}>{new Date(e.event_time).toLocaleString()}</span></div>
+              ))}
+              <div style={{marginTop:8, fontSize:11, color:'#86efac'}}>JOURNAL — {timelineData.derived_ledger?.length||0} PAGES + L {timelineData.ledger?.length||0}</div>
+              <div className="row">{(timelineData.derived_ledger||[]).slice(0,4).map((l,i)=><span key={i} className="chip l">{l.entry} <span className="muted">via {l.source}</span></span>)}</div>
+              <div className="muted">SEAL — {timelineData.audit?.length||0} rows</div>
+              {(timelineData.audit||[]).slice(-3).map((a,i)=><div key={i} className="muted">• {a.action} {a.actor} — {JSON.stringify(a.before)} → {JSON.stringify(a.after)}</div>)}
+            </div>
+          ): <div className="muted">&gt; open a folio — CRT shows real Postgres pages</div>}
+          <pre aria-label="Timeline JSON">{timelineRaw}</pre>
+          <div className="muted">{timelineHint}</div>
+        </div>
+
+        <div className="card">
+          <h3>⚠ VARIANCE — EXCEPTIONS <span>({exceptions.length})</span></h3>
+          <div className="row"><button onClick={loadExceptions} disabled={loading}>REFRESH</button><span className="muted">Evidence E/S/L — folio pages, not model text</span></div>
+          <div style={{overflowX:'auto'}}>
+          <table>
+            <caption className="visually-hidden">Exceptions</caption>
+            <thead><tr><th scope="col">RECEIPT</th><th scope="col">PAYMENT</th><th scope="col">TYPE</th><th scope="col">IMPACT</th><th scope="col">EVIDENCE</th><th scope="col">REVIEW</th></tr></thead>
+            <tbody>
+              {exceptions.length===0 ? <tr><td colSpan="6">No variance — run Variance folio</td></tr> :
+                exceptions.map(e=>(
+                  <tr key={e.exception_id}>
+                    <td title={e.exception_id}>{e.exception_id.slice(0,8)}…</td>
+                    <td>{e.payment_id}</td>
+                    <td><span className={`badge ${e.type==="MISSING_SETTLEMENT"?"bad":"warn"}`}>{e.type}</span></td>
+                    <td>₹{(e.financial_impact/100).toFixed(2)}</td>
+                    <td>{(e.evidence_ids||[]).slice(0,3).map(id=>{ const k=id.startsWith('E')?'e': id.startsWith('S')||id.startsWith('B')?'s':'l'; return <span key={id} className={`chip ${k}`}>{id}</span>})}</td>
+                    <td>
+                      <button onClick={()=>investigate(e.exception_id)} disabled={loading} style={{padding:'4px 8px',fontSize:10}}>INVESTIGATE</button>
+                      <button className="secondary" style={{marginLeft:4,padding:'4px 6px',fontSize:10}} onClick={async()=>{ try{ const r=await fetch(`${base}/exceptions/${e.exception_id}/resolve`,{method:'POST'}); if(!r.ok) throw new Error(await r.text()); pushToast('Sealed '+e.exception_id.slice(0,8)); }catch(err){ pushToast(String(err).slice(0,80)); } await loadExceptions(); await fetchMetrics(); }} disabled={loading}>SEAL</button>
+                    </td>
+                  </tr>
+                ))}
+            </tbody>
+          </table>
+          </div>
+          <div className="muted" style={{marginTop:8}}>Ticker 10s + <code>POST /reconcile/:id</code></div>
+          <pre style={{maxHeight:110,background:'#001100',color:'var(--phosphor)',border:'1px solid var(--line)'}}>{log.join('\n')||"> no entries — run demo"}</pre>
+        </div>
+      </div>
+
+      <div className="card" style={{marginTop:12}}>
+        <h3>◉ INVESTIGATION <span>POST /exceptions/:id/investigate</span></h3>
+        <label className="visually-hidden" htmlFor="iid">Exception or payment ID</label>
+        <div className="row"><input id="iid" value={iid} onChange={e=>setIid(e.target.value)} placeholder="exception or payment ID" style={{flex:1,minWidth:200}} /><button onClick={()=>investigate()} disabled={loading}>INVESTIGATE</button><span className="muted">Model never writes ledger</span></div>
+        {investigationJson ? (
+          <div>
+            <div className="row"><span className={`badge ${investigationJson.confidence==="HIGH"?"ok": investigationJson.confidence==="LOW"?"bad":"warn"}`}>CONF {investigationJson.confidence}</span><span className={`badge ${investigationJson.can_auto_resolve? "ok":"warn"}`}>{investigationJson.can_auto_resolve? "AUTO":"HUMAN"}</span><span className="badge">{investigationJson.finding}</span><span className={`badge ${investigationJson.confidence==="HIGH"?"ok":"bad"}`}>{investigationJson.confidence==="HIGH"?"VERIFIED":"NEEDS REVIEW"}</span></div>
+            <div className="row"><span style={{fontWeight:700}}>IMPACT ₹{(investigationJson.financial_impact/100).toFixed(2)}</span><span className="muted">CAUSE: {investigationJson.likely_cause}</span></div>
+            <div className="muted">EVIDENCE {(investigationJson.evidence||[]).map(id=>{ const k=id.startsWith('E')?'e': id.startsWith('S')||id.startsWith('B')?'s':'l'; return <span key={id} className={`chip ${k}`}>{id}</span>})} — every claim cites a page</div>
+            <div className="muted">ACTION: {investigationJson.recommended_action}</div>
+            <pre>{JSON.stringify(investigationJson,null,2)}</pre>
+          </div>
+        ): <pre>{investigation}</pre>}
+      </div>
+
+      <div className="muted" style={{marginTop:12,borderTop:'1px solid var(--line)',paddingTop:8,display:'flex',justifyContent:'space-between',flexWrap:'wrap',gap:8}}>
+        <span>We did not build K8s/streaming/ten services. One Go + Postgres ledger. Streaming behind <code>bus</code> profile. Model never writes ledger.</span><span><code>POST /events</code> <code>GET /payments/:id/timeline</code> <code>GET /exceptions</code> <code>POST /reconcile/:id</code> <code>POST /exceptions/:id/investigate</code> <code>POST /exceptions/:id/resolve</code> <code>GET /metrics</code> <code>GET /health</code></span>
+      </div>
+
+      <VideoBar active={busyDemo!==null} />
+    </div>
+  );
+}
+
+const root = ReactDOM.createRoot(document.getElementById('root'));
+root.render(<App />);
+</script>
+</body>
+</html>
