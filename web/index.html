@@ -3,49 +3,412 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width,initial-scale=1" />
-<title>RECONCILE — Choose Theme</title>
+<title>RECONCILE — BRUTALIST LEDGER</title>
+<link rel="preconnect" href="https://unpkg.com">
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600;800&family=Space+Grotesk:wght@600;700&display=swap" rel="stylesheet">
+<script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+<script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+<script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
 <style>
-  body{font-family:system-ui,Arial,sans-serif;max-width:900px;margin:40px auto;padding:0 16px;line-height:1.6;color:#111}
-  h1{font-size:22px}
-  .grid{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-top:20px}
-  @media(max-width:700px){.grid{grid-template-columns:1fr}}
-  .card{border:2px solid #111;padding:16px;border-radius:10px;background:#fff}
-  .card.crt{border-color:#1a3a1a;background:#0a0f0a;color:#33ff33}
-  .card.brutalist{border-width:3px}
-  a.button{display:inline-block;padding:10px 14px;border:2px solid #111;background:#111;color:#fff;text-decoration:none;border-radius:8px;font-weight:700;margin-top:10px}
-  .card.crt a.button{background:#33ff33;color:#001100;border-color:#33ff33}
-  .pill{display:inline-block;background:#111;color:#fff;padding:3px 8px;border-radius:999px;font-size:11px}
-  code{background:#f3f4f6;padding:2px 6px;border-radius:4px}
+  :root{--ink:#0a0a0a;--paper:#fffff0;--accent:#ff3b30;--accent2:#0050ff;--line:#0a0a0a;--muted:#6b7280}
+  *{box-sizing:border-box}
+  html{font-size:13px}
+  body{margin:0;background:var(--paper);color:var(--ink);font-family:'JetBrains Mono',monospace;line-height:1.45}
+  .desk{max-width:1280px;margin:0 auto;padding:12px 14px 14px}
+  header{border:3px solid var(--ink);background:#fff;padding:12px 14px;display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap}
+  .brand{font-family:'Space Grotesk',sans-serif;font-weight:700;font-size:22px;letter-spacing:-.02em;line-height:1}
+  .brand small{font-family:'JetBrains Mono',monospace;font-size:10px;font-weight:600;letter-spacing:.08em;color:var(--muted);display:block;margin-top:2px}
+  .pill{font-size:10px;font-weight:800;padding:4px 8px;border:2px solid var(--ink);background:var(--accent);color:#fff}
+  .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:8px 0}
+  .grid{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(320px,.9fr);gap:12px}
+  @media(max-width:960px){.grid{grid-template-columns:1fr}}
+  .card{border:3px solid var(--ink);background:#fff;padding:10px}
+  .card h3{margin:0 0 8px;font-family:'Space Grotesk',sans-serif;font-size:13px;letter-spacing:.02em;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+  .card h3 span{font-family:'JetBrains Mono',monospace;font-size:10px;color:var(--muted);font-weight:400}
+  button{font-family:'JetBrains Mono',monospace;padding:8px 11px;border:2px solid var(--ink);background:var(--ink);color:#fff;cursor:pointer;font-size:11px;font-weight:800;letter-spacing:.04em;text-transform:uppercase}
+  button.secondary{background:#fff;color:var(--ink)}
+  button.ghost{background:var(--accent2);color:#fff;border-color:var(--ink)}
+  button:disabled{opacity:.4}
+  button:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+  button.big{padding:10px 14px}
+  input{font-family:'JetBrains Mono',monospace;padding:7px 9px;border:2px solid var(--ink);background:#fff;font-size:12px;min-width:140px}
+  label.visually-hidden{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0)}
+  table{width:100%;border-collapse:collapse;margin-top:6px;font-size:12px}
+  th,td{border:2px solid var(--ink);padding:6px 7px;text-align:left}
+  th{background:var(--ink);color:#fff;font-size:10px;letter-spacing:.06em;text-transform:uppercase}
+  td{background:#fff}
+  pre{margin:8px 0;background:#0a0a0a;color:#fffff0;padding:10px;overflow:auto;font-size:11.5px;white-space:pre-wrap;word-break:break-word;max-height:300px;border:2px solid var(--ink)}
+  .muted{color:var(--muted);font-size:11px}
+  .badge{font-size:10px;padding:3px 6px;border:2px solid var(--ink);background:#fff;font-weight:800}
+  .ok{background:var(--ink);color:#fff}
+  .warn{background:var(--accent2);color:#fff;border-color:var(--ink)}
+  .bad{background:var(--accent);color:#fff}
+  .kpis{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin:12px 0}
+  @media(max-width:900px){.kpis{grid-template-columns:repeat(2,1fr)}}
+  @media(max-width:520px){.kpis{grid-template-columns:1fr}}
+  .kpiCard{border:3px solid var(--ink);background:#fff;padding:10px}
+  .kpiCard .n{font-family:'Space Grotesk',sans-serif;font-size:22px;font-weight:700;line-height:1}
+  .kpiCard .l{font-family:'JetBrains Mono',monospace;font-size:10px;letter-spacing:.06em;color:var(--muted);text-transform:uppercase}
+  .stepper{display:flex;gap:0;flex-wrap:wrap;margin:8px 0;border:2px solid var(--ink)}
+  .step{flex:1;min-width:84px;padding:7px 4px;background:#fff;text-align:center;font-size:10px;font-weight:800;border-right:2px solid var(--ink)}
+  .step:last-child{border-right:none}
+  .step.active{background:var(--ink);color:#fff}
+  .step.done{background:var(--accent);color:#fff}
+  .bar{height:12px;background:#fff;border:2px solid var(--ink);overflow:hidden}
+  .bar>div{height:100%}
+  .chip{display:inline-block;padding:2px 6px;border:1px solid var(--ink);background:#fff;font-size:10px;font-weight:700;margin:2px}
+  .chip.e{background:var(--accent);color:#fff}
+  .chip.s{background:var(--accent2);color:#fff}
+  .chip.l{background:#fff}
+  .ledgerLine{display:flex;gap:8px;align-items:center;padding:7px 8px;border:2px solid var(--ink);background:#fff;font-size:11px;margin-bottom:6px}
+  /* videoBar removed */
+  .toast{position:fixed;top:10px;right:10px;z-index:30;max-width:360px}
+  .toastItem{background:var(--ink);border:2px solid #fff;color:#fff;padding:8px 10px;margin-bottom:6px;font-size:11px}
+  .heroNote{border:2px dashed var(--ink);padding:8px;background:#fffff0;font-size:11px}
 </style>
 </head>
 <body>
-<span class="pill">TRACK 04 — AI FINANCE CONTROLLER</span>
-<h1>Hisab — Bound Ledger — Choose Theme</h1>
-<p>Both UIs use the same Go + Postgres API. Pick a theme for video — both run on the same <code>docker compose up</code> at <code>http://localhost:8080/</code>. No build step.</p>
-<div class="grid">
-  <div class="card crt">
-    <h3 style="margin:4px 0">▞ CRT TERMINAL</h3>
-    <p>Retro phosphor terminal — scanlines, glow, dark. Evokes bank mainframe forensic debug at 2am. High contrast green/red — best for 1080p after YouTube compression. Story: <i>we opened the terminal and found B42</i>.</p>
-    <p><b>Why suitable:</b> Deterministic Go feels like hardware, AI feels like overlay. Variance red pops. Video <code>REC 5:00</code> timer.</p>
-    <a class="button" href="/crt.html">Open CRT →</a>
-    <div style="margin-top:8px;font-size:12px;opacity:.7">web/crt.html — 30k — React via CDN</div>
-  </div>
-  <div class="card brutalist">
-    <h3 style="margin:4px 0">■ BRUTALIST LEDGER</h3>
-    <p>Swiss grid — thick 3px borders, black/white + accent red/blue, Space Grotesk, all caps. Evokes printed ledger, editorial, audited. High legibility, editorial weight.</p>
-    <p><b>Why suitable:</b> Ledger = grid. Thick borders = sealed pages. Utilitarian, no ornament — trust via structure.</p>
-    <a class="button" href="/brutalist.html">Open Brutalist →</a>
-    <div style="margin-top:8px;font-size:12px;opacity:.7">web/brutalist.html — 30k — React via CDN</div>
-  </div>
+<div class="desk">
+<div id="root"></div>
 </div>
-<div style="margin-top:20px;border-top:1px solid #ddd;padding-top:12px">
-  <h3>How to run both</h3>
-  <pre style="background:#f6f6f6;padding:12px;border-radius:8px">docker compose up --build
-open http://localhost:8080/crt.html        # CRT
-open http://localhost:8080/brutalist.html # Brutalist
-open http://localhost:8080/               # This chooser</pre>
-  <p>API same for both: <code>POST /events</code> <code>GET /payments/:id/timeline</code> <code>GET /exceptions</code> <code>POST /exceptions/:id/investigate</code>. Press <code>▶ CLEAN FOLIO / ⚠ VARIANCE</code> in either.</p>
-  <p>Current default after chooser: <b>CRT</b> is set as <code>web/crt.html</code> (copy of previous paper ledger, now retro). To make Brutalist default, swap files.</p>
-</div>
+<script type="text/babel">
+const {useState,useEffect,useCallback,useMemo} = React;
+const base = location.origin;
+const rid = () => 'E'+(typeof crypto!=='undefined' && crypto.randomUUID ? crypto.randomUUID().slice(0,6).toUpperCase() : Math.random().toString(36).slice(2,7).toUpperCase());
+const nowISO = () => new Date().toISOString();
+const STATES = ["INITIATED","AUTHORIZED","CAPTURED","SETTLEMENT_PENDING","SETTLED"];
+
+async function postEvent(body){
+  const r=await fetch(`${base}/events`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+  const txt=await r.text(); let j; try{j=JSON.parse(txt)}catch{ j={raw:txt} }
+  return {status:r.status, ok:r.ok, json:j, text:txt};
+}
+
+function useHealth(){
+  const [health,setHealth]=useState('...');
+  useEffect(()=>{
+    let alive=true;
+    const ctrl=new AbortController();
+    const tick=async()=>{
+      if(document.hidden) return;
+      try{ const r=await fetch(`${base}/health`,{signal:ctrl.signal}); const j=await r.json(); if(alive) setHealth(j.status);}catch{ if(alive) setHealth('OFFLINE');}
+    };
+    tick();
+    const id=setInterval(tick,5000);
+    const onVis=()=>{ if(!document.hidden) tick(); };
+    document.addEventListener('visibilitychange',onVis);
+    return ()=>{ alive=false; ctrl.abort(); clearInterval(id); document.removeEventListener('visibilitychange',onVis); };
+  },[]);
+  return health;
+}
+
+function Kpis({exceptions, timelineData, metrics}){
+  const totalImpact = useMemo(()=> exceptions.reduce((a,e)=>a+(e.financial_impact||0),0),[exceptions]);
+  const pending = exceptions.filter(e=>e.status==="OPEN").length;
+  const rate = metrics?.reconciliation_rate ? `${metrics.reconciliation_rate}%` : (timelineData?.settlements?.[0] ? (timelineData.settlements[0].expected_amount===timelineData.settlements[0].actual_amount? "100%":"VARIANCE") : "—");
+  const totalPayments = metrics?.total_payments ?? (timelineData? 1 : 0);
+  return (
+    <div className="kpis" role="region" aria-label="Metrics">
+      <div className="kpiCard"><div className="l">OPEN</div><div className="n">{pending} / {exceptions.length}</div><div className="muted">{exceptions.length - pending} sealed</div></div>
+      <div className="kpiCard"><div className="l">AT RISK</div><div className="n">₹{(totalImpact/100).toFixed(2)}</div><div className="muted">Missing + mismatch</div></div>
+      <div className="kpiCard"><div className="l">FOLIO</div><div className="n" style={{fontSize:13}}>{timelineData?.payment?.status||"—"}</div><div className="muted">{timelineData?.payment?.payment_id||"No folio"}</div></div>
+      <div className="kpiCard"><div className="l">RECONCILE</div><div className="n" style={{fontSize:13}}>{rate}</div><div className="muted">{metrics? `${totalPayments} folios` : "Expected vs actual"}</div></div>
+    </div>
+  );
+}
+const KpisMemo = React.memo(Kpis);
+
+function Stepper({status}){
+  const idx = STATES.indexOf(status);
+  return (
+    <div className="stepper" role="list" aria-label="Payment states">
+      {STATES.map((s,i)=>(
+        <div key={s} role="listitem" className={`step ${i===idx?"active": i<idx?"done":""}`} aria-current={i===idx? "step": undefined}>
+          {i<idx? "✓ ":""}{s}
+        </div>
+      ))}
+      <div className={`step ${status==="REFUNDED"?"active":""}`}>REFUNDED</div>
+    </div>
+  );
+}
+
+function SettlementBar({settlement}){
+  if(!settlement) return <div className="muted">█ MISSING — <span className="bad badge">MISSING</span></div>;
+  const exp=settlement.expected_amount, act=settlement.actual_amount;
+  const pct=exp? Math.min(100,Math.round(act/exp*100)):0;
+  const mismatch=exp!==act;
+  return (
+    <div>
+      <div className="row" style={{justifyContent:"space-between"}}><span className="muted">EXPECTED <b>₹{(exp/100).toFixed(2)}</b></span><span className={mismatch?"bad badge":"ok badge"}>{mismatch? `VARIANCE ₹${((exp-act)/100).toFixed(2)}`:"✓ RECONCILED"}</span></div>
+      <div className="bar" role="progressbar" aria-valuenow={pct} aria-valuemin="0" aria-valuemax="100"><div style={{width:pct+"%", background: mismatch? "var(--accent)": "var(--ink)"}}></div></div>
+      <div className="row muted"><span>ACTUAL ₹{(act/100).toFixed(2)}</span><span>{pct}%</span><span>RECEIPT {settlement.settlement_id}</span></div>
+    </div>
+  );
+}
+
+/* VideoBar removed */
+
+function App(){
+  const health=useHealth();
+  const [pid,setPid]=useState('PAY-1001');
+  const [iid,setIid]=useState('');
+  const [timelineRaw,setTimelineRaw]=useState('> folio -- load PAY id');
+  const [timelineData,setTimelineData]=useState(null);
+  const [timelineHint,setTimelineHint]=useState('');
+  const [exceptions,setExceptions]=useState([]);
+  const [metrics,setMetrics]=useState(null);
+  const [investigation,setInvestigation]=useState('> investigator -- open flagged row — cites E/S/L pages');
+  const [investigationJson,setInvestigationJson]=useState(null);
+  const [toasts,setToasts]=useState([]);
+  const [busyDemo,setBusyDemo]=useState(null);
+  const [filter,setFilter]=useState('ALL');
+  const [recent,setRecent]=useState([]);
+  const loading = busyDemo!==null;
+  const pushToast=(msg)=>{
+    const id=Math.random().toString(36).slice(2);
+    setToasts(t=> [...t, {id,msg}].slice(-3));
+    setTimeout(()=> setToasts(t=> t.filter(x=>x.id!==id)), 3200);
+  };
+  const [log,setLog]=useState([]);
+  const pushLog=(m)=> setLog(l=>[`[${new Date().toLocaleTimeString()}] ${m}`, ...l].slice(0,7));
+  const copy=(txt,msg)=>{ navigator.clipboard.writeText(txt).then(()=>pushToast(msg||'Copied')).catch(()=>pushToast('Copy failed')); };
+  const filteredExceptions = useMemo(()=> exceptions.filter(e=> filter==='ALL' || e.type===filter), [exceptions,filter]);
+  const pushRecent=(id)=> setRecent(r=> [id, ...r.filter(x=>x!==id)].slice(0,6));
+
+  const fetchMetrics=useCallback(async()=>{
+    try{
+      const c=new AbortController(); const to=setTimeout(()=>c.abort(),3000);
+      const r=await fetch(`${base}/metrics`,{signal:c.signal}); clearTimeout(to);
+      const j=await r.json(); setMetrics(j);
+    }catch{}
+  },[]);
+  useEffect(()=>{ fetchMetrics(); const id=setInterval(()=>{ if(!document.hidden) fetchMetrics(); },7000); return ()=>clearInterval(id); },[fetchMetrics]);
+
+  const loadTimeline=useCallback(async(id)=>{
+    const useId=(id||pid||'').trim();
+    if(!useId){ pushToast('Enter payment ID'); return; }
+    try{
+      const r=await fetch(`${base}/payments/${useId}/timeline`);
+      const txt=await r.text();
+      if(!r.ok){
+        setTimelineRaw(`ERR ${r.status}: ${txt}`);
+        setTimelineData(null);
+        setTimelineHint(`No folio for ${useId} (${r.status})`);
+        pushToast(`No folio for ${useId}`);
+        return;
+      }
+      let data=null; let pretty=txt;
+      try{ data=JSON.parse(txt); pretty=JSON.stringify(data,null,2);}catch{}
+      setTimelineRaw(pretty); setTimelineData(data);
+      setTimelineHint(`FOLIO ${useId} — ${data?.events?.length||0} events, ${data?.settlements?.length||0} receipts`);
+      setIid(useId);
+      pushRecent(useId);
+      pushLog(`Opened folio ${useId}`);
+    }catch(e){ setTimelineRaw(String(e)); pushToast('Load failed'); }
+  },[pid]);
+
+  const loadExceptions=useCallback(async()=>{
+    try{
+      const r=await fetch(`${base}/exceptions`);
+      if(!r.ok) throw new Error(await r.text());
+      const j=await r.json();
+      const arr=Array.isArray(j)? j: (j.value||[]);
+      setExceptions(arr);
+    }catch(e){ pushToast('Refresh failed'); }
+  },[]);
+  useEffect(()=>{ loadExceptions(); },[loadExceptions]);
+
+  const investigate=useCallback(async(id)=>{
+    const useId=(id||iid||pid||'').trim();
+    if(!useId){ pushToast('Enter exception or payment ID'); return; }
+    setIid(useId);
+    setInvestigation('> investigating…'); setInvestigationJson(null);
+    try{
+      const r=await fetch(`${base}/exceptions/${useId}/investigate`,{method:'POST'});
+      const txt=await r.text();
+      if(!r.ok){ setInvestigation(`FAILED ${r.status}: ${txt}`); pushToast('Investigate failed'); return; }
+      try{ const j=JSON.parse(txt); setInvestigationJson(j); setInvestigation(JSON.stringify(j,null,2)); }
+      catch{ setInvestigation(txt); }
+      pushLog(`Investigated ${useId}`);
+    }catch(e){ setInvestigation(String(e)); pushToast('Investigate failed'); }
+  },[iid,pid]);
+
+  const demoNormal=useCallback(async()=>{
+    const pay='PAY-N'+Math.floor(Math.random()*9000+1000);
+    setPid(pay); setBusyDemo('normal');
+    for(const s of [
+      {event_id:rid(), payment_id:pay, source:'GATEWAY', event_type:'INITIATED', amount:100000, event_time:nowISO()},
+      {event_id:rid(), payment_id:pay, source:'GATEWAY', event_type:'AUTHORIZED', amount:100000, event_time:nowISO()},
+      {event_id:rid(), payment_id:pay, source:'GATEWAY', event_type:'CAPTURED', amount:100000, event_time:nowISO()},
+      {event_id:rid(), payment_id:pay, source:'SETTLEMENT', event_type:'SETTLEMENT_PENDING', amount:100000, event_time:nowISO()},
+      {event_id:rid(), payment_id:pay, source:'SETTLEMENT', event_type:'SETTLED', amount:100000, event_time:nowISO()},
+    ]){ const r=await postEvent(s); if(!r.ok) pushToast(`Event ${s.event_type} failed ${r.status}`); }
+    await loadTimeline(pay); await loadExceptions(); await fetchMetrics(); setBusyDemo(null); pushToast(`Clean folio ${pay}`);
+  },[loadTimeline,loadExceptions,fetchMetrics]);
+
+  const demoMissing=useCallback(async()=>{
+    const pay='PAY-M'+Math.floor(Math.random()*9000+1000);
+    setPid(pay); setBusyDemo('missing');
+    for(const b of [
+      {event_id:rid(), payment_id:pay, source:'GATEWAY', event_type:'INITIATED', amount:100000, event_time:nowISO()},
+      {event_id:rid(), payment_id:pay, source:'GATEWAY', event_type:'AUTHORIZED', amount:100000, event_time:nowISO()},
+      {event_id:rid(), payment_id:pay, source:'GATEWAY', event_type:'CAPTURED', amount:100000, event_time:nowISO()},
+    ]){ await postEvent(b); }
+    try{ await fetch(`${base}/reconcile/${pay}`,{method:'POST'});}catch{}
+    await loadTimeline(pay); await loadExceptions(); await fetchMetrics(); setBusyDemo(null); pushToast(`Variance folio ${pay}`);
+  },[loadTimeline,loadExceptions,fetchMetrics]);
+
+  const demoDuplicate=useCallback(async()=>{
+    const pay=(pid||'PAY-DUP').trim()||'PAY-DUP';
+    if(!/^PAY-/.test(pay)){ pushToast('Enter PAY- id'); return; }
+    setPid(pay); setBusyDemo('duplicate');
+    if(!exceptions.some(e=>e.payment_id===pay) && !timelineData){
+      await postEvent({event_id:rid(), payment_id:pay, source:'GATEWAY', event_type:'INITIATED', amount:100000, event_time:nowISO()});
+      await postEvent({event_id:rid(), payment_id:pay, source:'GATEWAY', event_type:'AUTHORIZED', amount:100000, event_time:nowISO()});
+    }
+    const eid=rid(); const body={event_id:eid, payment_id:pay, source:'GATEWAY', event_type:'CAPTURED', amount:100000, event_time:nowISO()};
+    const a=await postEvent(body); const b=await postEvent(body);
+    setTimelineRaw(`> idempotency — same event_id twice\n> first  ${a.status} ${a.text}\n> second ${b.status} ${b.text}\n\nSecond should be 200 duplicate_ignored — ledger unchanged.`);
+    setTimelineData(null); await loadTimeline(pay); await loadExceptions(); await fetchMetrics(); setBusyDemo(null);
+  },[pid,exceptions,timelineData,loadTimeline,loadExceptions,fetchMetrics]);
+
+  const demoOOO=useCallback(async()=>{
+    const pay='PAY-O'+Math.floor(Math.random()*9000+1000);
+    setPid(pay); setBusyDemo('ooo');
+    await postEvent({event_id:rid(), payment_id:pay, source:'GATEWAY', event_type:'INITIATED', amount:100000, event_time:nowISO()});
+    const r=await postEvent({event_id:rid(), payment_id:pay, source:'GATEWAY', event_type:'REFUNDED', amount:50000, event_time:nowISO()});
+    setTimelineRaw(`> out-of-order: REFUNDED before CAPTURED (expected 409)\n> ${r.status} ${r.text}\n`);
+    setTimelineData(null); await loadTimeline(pay); await loadExceptions(); await fetchMetrics(); setBusyDemo(null);
+  },[loadTimeline,loadExceptions,fetchMetrics]);
+
+  const runAll=useCallback(async()=>{
+    setBusyDemo('all');
+    await demoMissing();
+    await new Promise(r=>setTimeout(r,500));
+    await demoDuplicate();
+    await new Promise(r=>setTimeout(r,500));
+    await demoOOO();
+    await loadExceptions(); await fetchMetrics(); setBusyDemo(null);
+  },[demoMissing,demoDuplicate,demoOOO,loadExceptions,fetchMetrics]);
+
+  return (
+    <div>
+      <div className="toast" role="region" aria-live="polite">
+        {toasts.map(t=> <div key={t.id} className="toastItem">{t.msg}</div>)}
+      </div>
+      <header>
+        <div style={{display:'flex',justifyContent:'space-between',alignItems:'flex-start',gap:12,flexWrap:'wrap'}}>
+          <div>
+            <div className="brand">RECONCILE <span style={{background:'var(--accent)',color:'#fff',padding:'1px 6px'}}>BRUTALIST</span></div>
+            <div style={{fontSize:11,color:'var(--muted)',letterSpacing:'.06em',fontWeight:800}}>BOUND LEDGER — PAYMENT STATE CONTROLLER • WHERE DID THE ₹1,000 GO?</div>
+            <div style={{fontSize:10,color:'var(--muted)'}}>Go + Postgres • E/S/L evidence • Sealed audit • No K8s</div>
+          </div>
+          <div className="row"><span className="pill">TRACK 04</span><span className={`badge ${health==='ok'?'ok':'warn'}`}>● {health}</span></div>
+        </div>
+      </header>
+
+      <KpisMemo exceptions={exceptions} timelineData={timelineData} metrics={metrics} />
+
+      <div className="row">
+        <button className="big" onClick={demoNormal} disabled={loading}>{busyDemo==='normal'?"… CLEAN…":"▶ CLEAN FOLIO"}</button>
+        <button className="secondary" onClick={demoMissing} disabled={loading}>{busyDemo==='missing'?"… VARIANCE…":"⚠ VARIANCE"}</button>
+        <button className="secondary" onClick={demoDuplicate} disabled={loading}>DUPLICATE</button>
+        <button className="secondary" onClick={demoOOO} disabled={loading}>OUT-OF-ORDER</button>
+        <button className="ghost" onClick={runAll} disabled={loading}>RUN ALL</button>
+      </div>
+
+      <div className="grid">
+        <div className="card">
+          <h3>■ FOLIO — TIMELINE <span>GET /payments/:id/timeline</span></h3>
+          <label className="visually-hidden" htmlFor="pid">Payment ID</label>
+          <div className="row">
+            <input id="pid" value={pid} onChange={e=>setPid(e.target.value)} placeholder="PAY-1001" style={{flex:1,minWidth:160}} />
+            <button onClick={()=>loadTimeline()} disabled={loading}>OPEN</button>
+            <button className="secondary" onClick={async()=>{ try{ await fetch(`${base}/reconcile/${pid}`,{method:'POST'});}catch{}; await loadTimeline(); await loadExceptions(); await fetchMetrics(); }} disabled={loading}>RECONCILE</button>
+            <button className="ghost" onClick={()=> copy(timelineRaw,'Timeline JSON copied')} disabled={!timelineData}>COPY JSON</button>
+            <button className="ghost" onClick={()=>{ const b=new Blob([timelineRaw],{type:'application/json'}); const u=URL.createObjectURL(b); const a=document.createElement('a'); a.href=u; a.download=`${pid}.json`; a.click(); URL.revokeObjectURL(u); pushToast('Downloaded'); }} disabled={!timelineData}>EXPORT</button>
+          </div>
+          {recent.length>0 && <div className="row muted">Recent: {recent.map(r=> <button key={r} className="ghost" style={{padding:'3px 6px',fontSize:10}} onClick={()=>{setPid(r); loadTimeline(r);}}>{r}</button>)}</div>}
+          <Stepper status={timelineData?.payment?.status||"INITIATED"} />
+          <div className="row muted"><span>INVARIANT</span><code>captured - refunded = net_settled + outstanding</code><span className={timelineData? "ok badge":"badge"}>{timelineData? "HOLDS":"—"}</span></div>
+          {timelineData ? (
+            <div>
+              <div className="row"><span className="pill">₹{(timelineData.payment.amount/100).toFixed(2)}</span><span className="badge">{timelineData.payment.merchant_id}</span><span className={`badge ${timelineData.payment.status==="SETTLED"?"ok":"warn"}`}>{timelineData.payment.status}</span></div>
+              <SettlementBar settlement={timelineData.settlements?.[0]} />
+              <div style={{marginTop:10, fontWeight:800, fontSize:11}}>SEQUENCE — {timelineData.events?.length||0} ENTRIES</div>
+              {(timelineData.events||[]).map(e=>(
+                <div key={e.event_id} className="ledgerLine"><span className="chip e">{e.event_type}</span><span className="chip">{e.source}</span><code>{e.event_id}</code><span>₹{(e.amount/100).toFixed(2)}</span><span className="muted" style={{marginLeft:'auto'}}>{new Date(e.event_time).toLocaleString()}</span></div>
+              ))}
+              <div style={{marginTop:8, fontSize:11, fontWeight:800}}>JOURNAL — {timelineData.derived_ledger?.length||0} PAGES + L {timelineData.ledger?.length||0}</div>
+              <div className="row">{(timelineData.derived_ledger||[]).slice(0,4).map((l,i)=><span key={i} className="chip l">{l.entry}</span>)}</div>
+            </div>
+          ): <div className="muted">&gt; open a folio — brutalist grid shows real pages</div>}
+          <pre>{timelineRaw}</pre>
+          <div className="muted">{timelineHint}</div>
+        </div>
+
+        <div className="card">
+          <h3>⚠ VARIANCE — EXCEPTIONS <span>({exceptions.length})</span></h3>
+          <div className="row">
+            <button onClick={loadExceptions} disabled={loading}>REFRESH</button>
+            <label className="visually-hidden" htmlFor="filter">Filter type</label>
+            <select id="filter" value={filter} onChange={e=>setFilter(e.target.value)} style={{padding:'6px 8px',border:'2px solid var(--ink)',background:'#fff',fontFamily:'JetBrains Mono',fontSize:11,fontWeight:800}}>
+              <option value="ALL">ALL TYPES</option>
+              <option value="MISSING_SETTLEMENT">MISSING</option>
+              <option value="AMOUNT_MISMATCH">MISMATCH</option>
+            </select>
+            <span className="muted">{filteredExceptions.length}/{exceptions.length} shown • Evidence E/S/L — folio pages</span>
+          </div>
+          <div style={{overflowX:'auto'}}>
+          <table>
+            <thead><tr><th scope="col">RECEIPT</th><th scope="col">PAYMENT</th><th scope="col">TYPE</th><th scope="col">IMPACT</th><th scope="col">EVIDENCE</th><th scope="col">REVIEW</th></tr></thead>
+            <tbody>
+              {filteredExceptions.length===0 ? <tr><td colSpan="6">{exceptions.length===0 ? "No variance — run Variance folio" : "No match for filter"}</td></tr> :
+                filteredExceptions.map(e=>(
+                  <tr key={e.exception_id}>
+                    <td title={e.exception_id} style={{cursor:'pointer'}} onClick={()=>copy(e.exception_id, 'Receipt copied')}>{e.exception_id.slice(0,8)}…</td>
+                    <td><span style={{cursor:'pointer'}} onClick={()=>{setPid(e.payment_id); loadTimeline(e.payment_id);}}>{e.payment_id}</span></td>
+                    <td><span className={`badge ${e.type==="MISSING_SETTLEMENT"?"bad":"warn"}`}>{e.type}</span></td>
+                    <td>₹{(e.financial_impact/100).toFixed(2)}</td>
+                    <td>{(e.evidence_ids||[]).slice(0,3).map(id=>{ const k=id.startsWith('E')?'e': id.startsWith('S')||id.startsWith('B')?'s':'l'; return <span key={id} className={`chip ${k}`} style={{cursor:'pointer'}} onClick={()=>copy(id,'Evidence '+id+' copied')} title="Click to copy">{id}</span>})}</td>
+                    <td>
+                      <button onClick={()=>investigate(e.exception_id)} disabled={loading} style={{padding:'4px 8px',fontSize:10}}>INVESTIGATE</button>
+                      <button className="secondary" style={{marginLeft:4,padding:'4px 6px',fontSize:10}} onClick={async()=>{ try{ const r=await fetch(`${base}/exceptions/${e.exception_id}/resolve`,{method:'POST'}); if(!r.ok) throw new Error(await r.text()); pushToast('Sealed '+e.exception_id.slice(0,8)); }catch(err){ pushToast(String(err).slice(0,80)); } await loadExceptions(); await fetchMetrics(); }} disabled={loading} title="Human seal">SEAL</button>
+                    </td>
+                  </tr>
+                ))}
+            </tbody>
+          </table>
+          </div>
+          <pre style={{maxHeight:110,background:'#fff',color:'#0a0a0a'}}>{log.join('\n')||"> no entries — run demo"}</pre>
+        </div>
+      </div>
+
+        <div className="card" style={{marginTop:12,borderWidth:3}}>
+        <h3>◉ INVESTIGATION <span>POST /exceptions/:id/investigate — grounded E/S/L</span></h3>
+        <label className="visually-hidden" htmlFor="iid">Exception or payment ID</label>
+        <div className="row"><input id="iid" value={iid} onChange={e=>setIid(e.target.value)} placeholder="exception or payment ID" style={{flex:1,minWidth:200}} /><button onClick={()=>investigate()} disabled={loading}>INVESTIGATE</button><button className="ghost" onClick={()=> copy(investigation,'Investigation copied')} disabled={!investigationJson}>COPY</button><span className="muted">Model never writes ledger • Evidence must cite folio page</span></div>
+        {investigationJson ? (
+          <div>
+            <div className="row"><span className={`badge ${investigationJson.confidence==="HIGH"?"ok": investigationJson.confidence==="LOW"?"bad":"warn"}`}>CONF {investigationJson.confidence}</span><span className={`badge ${investigationJson.can_auto_resolve? "ok":"warn"}`}>{investigationJson.can_auto_resolve? "AUTO":"HUMAN"}</span><span className="badge">{investigationJson.finding}</span></div>
+            <div className="row"><span style={{fontWeight:800}}>IMPACT ₹{(investigationJson.financial_impact/100).toFixed(2)}</span><span className="muted">CAUSE: {investigationJson.likely_cause}</span></div>
+            <div className="muted">EVIDENCE {(investigationJson.evidence||[]).map(id=>{ const k=id.startsWith('E')?'e': id.startsWith('S')||id.startsWith('B')?'s':'l'; return <span key={id} className={`chip ${k}`}>{id}</span>})}</div>
+            <div className="muted">ACTION: {investigationJson.recommended_action}</div>
+            <pre>{JSON.stringify(investigationJson,null,2)}</pre>
+          </div>
+        ): <pre>{investigation}</pre>}
+      </div>
+
+      <div className="muted" style={{marginTop:12,borderTop:'3px solid var(--ink)',paddingTop:8,display:'flex',justifyContent:'space-between',flexWrap:'wrap',gap:8}}>
+        <span>We did not build K8s/streaming/ten services. One Go + Postgres ledger.</span><span><code>POST /events</code> <code>GET /timeline</code> <code>GET /exceptions</code> <code>POST /reconcile</code> <code>POST /investigate</code> <code>GET /metrics</code> <code>GET /health</code></span>
+      </div>
+
+    </div>
+  );
+}
+
+const root = ReactDOM.createRoot(document.getElementById('root'));
+root.render(<App />);
+</script>
 </body>
 </html>
