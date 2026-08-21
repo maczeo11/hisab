@@ -29,8 +29,8 @@ make migrate   # run migrations (uses ./migrations:/migrations in compose)
 make test      # go vet + go test ./...
 ```
 
-API: `POST /events`, `GET /payments/:id/timeline`, `GET /exceptions`, `GET /exceptions/:id`, `POST /exceptions/:id/investigate`, `GET /health`
-UI: `http://localhost:8080/` — single page with timeline + exceptions + investigate + fault demos. No build step, no framework.
+API: `POST /events`, `GET /payments/:id/timeline`, `GET /exceptions`, `GET /exceptions/:id`, `POST /reconcile/:id`, `POST /exceptions/:id/investigate`, `GET /health`
+UI: `http://localhost:8080/` — **React** (CDN, no build) single page: timeline + exceptions + investigate + fault demos. Go serves static `web/index.html` (12559 bytes). No `npm install`, no Vite, no framework build step — just React 18 via CDN + Babel for JSX.
 
 Example:
 ```
@@ -73,8 +73,8 @@ LLM_PROVIDER=openai LLM_API_KEY=sk-... docker compose up --build
 
 ## What we built / what we didn't
 
-Built: event ingestion, state machine, idempotency (`event_id` UNIQUE + `payload_hash`), reconcile worker (ticker 30s + on-event), audit log, exception + evidence, derived ledger `DR Cash / CR Revenue`, mock + LLM investigator, minimal UI with fault demos.
-Didn't build: payment gateway, real money movement, K8s, Flink.
+Built: event ingestion, state machine, idempotency (`event_id` UNIQUE + `payload_hash`), reconcile worker (ticker 10s + on-event), audit log, exception + evidence, derived ledger `DR Cash / CR Revenue`, mock + LLM investigator, **React UI (CDN, no build)** with fault demos.
+Didn't build: payment gateway, real money movement, K8s, Flink, Vite/Next build step.
 
 ## Failure injection (the demo)
 

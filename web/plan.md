@@ -1,23 +1,22 @@
-# UI Plan — Hisab
+# UI Plan — Hisab (React, simpler)
 
-Keep it minimal. Judges need proof, not polish.
+React via CDN, no build. Go serves `web/index.html` as static. No npm install needed for demo.
 
-## Pages
-1. Timeline — GET /payments/:id/timeline (events + settlements + audit)
-2. Exceptions — list with type, impact, evidence ids, Investigate button
-3. Investigation — POST /exceptions/:id/investigate → Finding + Evidence + Confidence + CanAutoResolve
+## Why React via CDN
+- Judges see React (hiring signal) without adding Vite/Node to Docker.
+- Single file `web/index.html` 12.5k, loads React 18 + Babel from unpkg.
+- Keeps `docker compose up --build` one-command. No `npm install`, no `dist/`.
 
-## Phase 1 (now)
-Static HTML in web/index.html, fetch from Go API. No build step, no framework. Works with `go run cmd/server`.
+## Components (in one HTML, hooks)
+- `App` — health badge (poll `/health`), pid/iid state, timeline/exceptions/investigation, busy flag
+- Timeline card — `GET /payments/:id/timeline` with pretty JSON
+- Exceptions card — `GET /exceptions`, table with Investigate button, `₹impact/100`
+- Investigation card — `POST /exceptions/:id/investigate` grounded JSON
+- Demo row — 5 buttons: Normal (INITIATED→SETTLED), Missing (CAPTURED + reconcile), Duplicate (same event_id), Out-of-order (REFUNDED before CAPTURED →409), Run all
 
-## Phase 2 (after API stable)
-- Add server-side rendering for timeline (optional HTMX)
-- Add fault inject buttons: duplicate, missing settlement, out-of-order
-- Show invariant check result
+## API mapping
+`postEvent` → `POST /events`, `loadTimeline` → `GET /payments/:id/timeline`, `loadExceptions` → `GET /exceptions`, `investigate` → `POST /exceptions/:id/investigate`, `reconcile` → `POST /reconcile/:id`
 
-## Not building
-Auth, merchant dashboard, charts, mobile. If it doesn't show discrepancy -> evidence -> investigation, skip it.
-
-## Demo flow maps to UI
-Normal payment → green timeline. Missing settlement → red exception row → Investigate shows grounded report with E12/B42. Fault injection → new exception appears live.
-
+## Future (if needed)
+- Move to Vite React (npm) only if you need routing/tests. Keep CDN for buildathon — it proves React skill without build fragility.
+- Add shadcn/ui or Tailwind only if UI blocks judging (it doesn't).
