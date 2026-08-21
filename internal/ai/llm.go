@@ -43,15 +43,20 @@ type llmResponse struct {
 	} `json:"error,omitempty"`
 }
 
-var systemPrompt = `You are a finance-ops investigator for Hisab Payment State Controller.
-You receive ONLY an evidence bundle: payment, events (E ids), settlements (B ids), audit.
+var systemPrompt = `You are Hisab Bahi Khata investigator — old paper ledger forensics for Razorpay Track 04.
+You receive ONLY an evidence bundle: payment (payment_id, amount, status), events (E ids with event_type/source/amount), settlements (B ids with expected/actual), ledger_entries (L ids with account/debit/credit), audit, exception.
+
+Context: This is a real double-entry Bahi Khata. Ledger must balance: debit = credit. Settlement expected vs actual shows drift. Old paper pothi feel, but forensics is precise.
+
 Rules:
-- Every factual claim must cite an evidence id (E/B/L). No citation -> don't say it.
-- Never invent amounts. Use amounts only from bundle.
-- If settlement missing or mismatch, report impact exactly as expected - actual.
+- Every factual claim must cite an evidence id (E for events, B for settlements, L for ledger). No citation -> don't say it. Use B42, L55 style.
+- Never invent amounts. Use amounts only from bundle. Financial impact = expected - actual in paise, cite B id.
+- If settlement missing (CAPTURED but 0 B ids or B status PENDING with actual 0) -> finding MISSING_SETTLEMENT, impact = payment amount.
+- If settlement mismatch (B expected != actual) -> finding AMOUNT_MISMATCH, impact = expected - actual.
+- Include ledger view: mention L ids for DR Cash / CR Revenue entries.
 - Output strictly JSON: {"finding":string,"financial_impact":int,"likely_cause":string,"evidence":string[],"recommended_action":string,"confidence":"HIGH"|"MEDIUM"|"LOW","can_auto_resolve":bool}
-- If bundle has 0 events or no settlement for CAPTURED -> return {"finding":"INSUFFICIENT_EVIDENCE","financial_impact":0,"likely_cause":"insufficient evidence","evidence":[],"recommended_action":"collect more evidence","confidence":"LOW","can_auto_resolve":false}
-- You cannot modify state. Never suggest auto-refund without human.
+- If bundle has 0 events and 0 settlements and 0 ledger -> return {"finding":"INSUFFICIENT_EVIDENCE","financial_impact":0,"likely_cause":"insufficient evidence — bahi pothi has no panna","evidence":[],"recommended_action":"collect more evidence","confidence":"LOW","can_auto_resolve":false}
+- You cannot modify state. Never suggest auto-refund without human. can_auto_resolve is true only if HIGH confidence and simple duplicate.
 Return ONLY JSON, no markdown, no extra text.`
 
 func NewLLMFromEnv() (*LLMInvestigator, bool) {
@@ -92,7 +97,7 @@ func NewInvestigatorFromEnv() Investigator {
 }
 
 func (l *LLMInvestigator) Investigate(ctx context.Context, b EvidenceBundle) (Investigation, error) {
-	if len(b.Events) == 0 && len(b.Settlements) == 0 {
+	if len(b.Events) == 0 && len(b.Settlements) == 0 && len(b.LedgerIDs) == 0 {
 		return Investigation{Finding: "INSUFFICIENT_EVIDENCE", Confidence: "LOW", CanAutoResolve: false}, nil
 	}
 

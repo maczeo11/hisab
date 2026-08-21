@@ -38,7 +38,9 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("GET /exceptions", s.handleListExceptions)
 	mux.HandleFunc("GET /exceptions/{id}", s.handleGetException)
 	mux.HandleFunc("POST /exceptions/{id}/investigate", s.handleInvestigate)
+	mux.HandleFunc("POST /exceptions/{id}/resolve", s.handleResolve)
 	mux.HandleFunc("POST /reconcile/{id}", s.handleReconcile)
+	mux.HandleFunc("GET /metrics", s.handleMetrics)
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(map[string]string{"status": "ok"})
@@ -168,22 +170,52 @@ func (s *Server) handleReconcile(w http.ResponseWriter, r *http.Request) {
 	http.Error(w, "reconciler not configured", 500)
 }
 
+func (s *Server) handleResolve(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if err := s.Store.ResolveException(r.Context(), id); err != nil {
+		http.Error(w, err.Error(), 404)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(map[string]string{"status": "RESOLVED", "exception_id": id})
+}
+
+func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request) {
+	metrics, err := s.Store.Metrics(r.Context())
+	if err != nil {
+		http.Error(w, err.Error(), 500)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(metrics)
+}
+
 func (s *Server) handleInvestigate(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	var bundle ai.EvidenceBundle
-	if exc, err := s.Store.GetException(r.Context(), id); err == nil {
-		bundle.PaymentID = exc.PaymentID
-		bundle.Exception = exc.ExceptionID
-		bundle.Events = exc.EvidenceIDs
-		if data, err := s.Store.Timeline(r.Context(), exc.PaymentID); err == nil {
+	enrichBundle := func(paymentID string, b *ai.EvidenceBundle) {
+		if data, err := s.Store.Timeline(r.Context(), paymentID); err == nil {
 			if sess, ok := data["settlements"].([]map[string]any); ok {
 				for _, ss := range sess {
 					if sid, ok := ss["settlement_id"].(string); ok {
-						bundle.Settlements = append(bundle.Settlements, sid)
+						b.Settlements = append(b.Settlements, sid)
+					}
+				}
+			}
+			if ledger, ok := data["ledger"].([]map[string]any); ok {
+				for _, le := range ledger {
+					if lid, ok := le["entry_id"].(string); ok {
+						b.LedgerIDs = append(b.LedgerIDs, lid)
 					}
 				}
 			}
 		}
+	}
+	if exc, err := s.Store.GetException(r.Context(), id); err == nil {
+		bundle.PaymentID = exc.PaymentID
+		bundle.Exception = exc.ExceptionID
+		bundle.Events = exc.EvidenceIDs
+		enrichBundle(exc.PaymentID, &bundle)
 	} else {
 		data, err := s.Store.Timeline(r.Context(), id)
 		if err == nil {
@@ -196,13 +228,7 @@ func (s *Server) handleInvestigate(w http.ResponseWriter, r *http.Request) {
 					}
 				}
 			}
-			if sess, ok := data["settlements"].([]map[string]any); ok {
-				for _, ss := range sess {
-					if sid, ok := ss["settlement_id"].(string); ok {
-						bundle.Settlements = append(bundle.Settlements, sid)
-					}
-				}
-			}
+			enrichBundle(id, &bundle)
 		} else {
 			bundle = ai.EvidenceBundle{PaymentID: id, Events: []string{}}
 		}

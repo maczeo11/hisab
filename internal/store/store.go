@@ -177,6 +177,16 @@ func (s *Store) ingestPG(ctx context.Context, e Event, raw []byte, hash string) 
 			e.PaymentID, "state_transition", e.Source,
 			jsonRaw(map[string]string{"status": before}),
 			jsonRaw(map[string]string{"status": string(target)}))
+
+		// real double-entry ledger (bahi khata) — only for financial state changes
+		if target == state.Captured {
+			tx.Exec(ctx, `INSERT INTO ledger_entries(payment_id, account, debit, credit, amount, event_id) VALUES($1,'CASH',$2,0,$2,$3),($1,'REVENUE',0,$2,$2,$3)`, e.PaymentID, e.Amount, e.EventID)
+		} else if target == state.Settled {
+			// settlement receivable cleared
+			tx.Exec(ctx, `INSERT INTO ledger_entries(payment_id, account, debit, credit, amount, event_id) VALUES($1,'SETTLEMENT_RECEIVABLE',$2,0,$2,$3),($1,'CASH',0,$2,$2,$3)`, e.PaymentID, e.Amount, e.EventID)
+		} else if target == state.Refunded {
+			tx.Exec(ctx, `INSERT INTO ledger_entries(payment_id, account, debit, credit, amount, event_id) VALUES($1,'REFUND_PAYABLE',$2,0,$2,$3),($1,'CASH',0,$2,$2,$3)`, e.PaymentID, e.Amount, e.EventID)
+		}
 	}
 
 	// settlement rows are created only by settlement system (SETTLEMENT_PENDING/SETTLED)
@@ -311,7 +321,8 @@ func (s *Store) Timeline(ctx context.Context, paymentID string) (map[string]any,
 		if len(derived) == 0 {
 			derived = append(derived, map[string]string{"entry": fmt.Sprintf("DR Cash %d / CR Revenue %d", p.Amount, p.Amount), "source": p.Status})
 		}
-		return map[string]any{"payment": p, "events": events, "settlements": settlements, "audit": audit, "derived_ledger": derived}, nil
+		ledgerMem := []map[string]any{}
+		return map[string]any{"payment": p, "events": events, "settlements": settlements, "audit": audit, "derived_ledger": derived, "ledger": ledgerMem}, nil
 	}
 	var p Payment
 	err := s.Pool.QueryRow(ctx, `SELECT payment_id, merchant_id, amount, currency, status, created_at, updated_at FROM payments WHERE payment_id=$1`, paymentID).Scan(&p.PaymentID, &p.MerchantID, &p.Amount, &p.Currency, &p.Status, &p.CreatedAt, &p.UpdatedAt)
@@ -362,7 +373,23 @@ func (s *Store) Timeline(ctx context.Context, paymentID string) (map[string]any,
 	for _, ev := range events {
 		derived = append(derived, map[string]string{"entry": fmt.Sprintf("DR Cash %v / CR Revenue %v", ev["amount"], ev["amount"]), "source": ev["event_id"].(string)})
 	}
-	return map[string]any{"payment": p, "events": events, "settlements": settlements, "audit": audit, "derived_ledger": derived}, nil
+	// real ledger_entries (bahi khata double-entry) — if table exists
+	ledger := []map[string]any{}
+	if lrows, err := s.Pool.Query(ctx, `SELECT entry_id, account, debit, credit, amount, event_id FROM ledger_entries WHERE payment_id=$1 ORDER BY created_at`, paymentID); err == nil {
+		defer lrows.Close()
+		for lrows.Next() {
+			var eid, acct string
+			var debit, credit, amt int64
+			var eventID *string
+			lrows.Scan(&eid, &acct, &debit, &credit, &amt, &eventID)
+			evID := ""
+			if eventID != nil {
+				evID = *eventID
+			}
+			ledger = append(ledger, map[string]any{"entry_id": eid, "account": acct, "debit": debit, "credit": credit, "amount": amt, "event_id": evID})
+		}
+	}
+	return map[string]any{"payment": p, "events": events, "settlements": settlements, "audit": audit, "derived_ledger": derived, "ledger": ledger}, nil
 }
 
 func (s *Store) ListExceptions(ctx context.Context) ([]Exception, error) {
@@ -420,6 +447,68 @@ func (s *Store) CreateException(ctx context.Context, paymentID, typ string, impa
 	}
 	_, err := s.Pool.Exec(ctx, `INSERT INTO exceptions(exception_id, payment_id, type, financial_impact, status, reason, evidence_ids) VALUES($1,$2,$3,$4,'OPEN',$5,$6)`, id, paymentID, typ, impact, reason, evidenceJSON)
 	return id, err
+}
+
+func (s *Store) ResolveException(ctx context.Context, id string) error {
+	if s.Pool == nil {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		for i, e := range s.memExcept {
+			if e.ExceptionID == id {
+				s.memExcept[i].Status = "RESOLVED"
+				s.memExcept[i].CreatedAt = time.Now()
+				// add audit
+				s.memAudit[e.PaymentID] = append(s.memAudit[e.PaymentID], map[string]any{"action": "exception_resolved", "actor": "HUMAN", "before": "OPEN", "after": "RESOLVED", "timestamp": time.Now()})
+				return nil
+			}
+		}
+		return fmt.Errorf("not found")
+	}
+	tag, err := s.Pool.Exec(ctx, `UPDATE exceptions SET status='RESOLVED', resolved_at=now() WHERE exception_id=$1 AND status='OPEN'`, id)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return fmt.Errorf("not found or already resolved")
+	}
+	// audit
+	var pid string
+	s.Pool.QueryRow(ctx, `SELECT payment_id FROM exceptions WHERE exception_id=$1`, id).Scan(&pid)
+	s.Pool.Exec(ctx, `INSERT INTO audit_log(entity_id, action, actor, before_state, after_state) VALUES($1,'exception_resolved','HUMAN',$2,$3)`, pid, jsonRaw(map[string]string{"status": "OPEN"}), jsonRaw(map[string]string{"status": "RESOLVED"}))
+	return nil
+}
+
+func (s *Store) Metrics(ctx context.Context) (map[string]any, error) {
+	if s.Pool == nil {
+		s.mu.RLock()
+		defer s.mu.RUnlock()
+		totalPayments := len(s.mem)
+		totalExceptions := len(s.memExcept)
+		open := 0
+		var impact int64
+		for _, e := range s.memExcept {
+			if e.Status == "OPEN" {
+				open++
+			}
+			impact += e.FinancialImpact
+		}
+		rate := 100.0
+		if totalPayments > 0 {
+			rate = float64(totalPayments-open) / float64(totalPayments) * 100
+		}
+		return map[string]any{"total_payments": totalPayments, "total_exceptions": totalExceptions, "open_exceptions": open, "total_impact": impact, "reconciliation_rate": fmt.Sprintf("%.1f", rate)}, nil
+	}
+	var totalPayments, totalExceptions, open int
+	var impact int64
+	s.Pool.QueryRow(ctx, `SELECT count(*) FROM payments`).Scan(&totalPayments)
+	s.Pool.QueryRow(ctx, `SELECT count(*) FROM exceptions`).Scan(&totalExceptions)
+	s.Pool.QueryRow(ctx, `SELECT count(*) FROM exceptions WHERE status='OPEN'`).Scan(&open)
+	s.Pool.QueryRow(ctx, `SELECT coalesce(sum(financial_impact),0) FROM exceptions WHERE status='OPEN'`).Scan(&impact)
+	rate := 100.0
+	if totalPayments > 0 {
+		rate = float64(totalPayments-open) / float64(totalPayments) * 100
+	}
+	return map[string]any{"total_payments": totalPayments, "total_exceptions": totalExceptions, "open_exceptions": open, "total_impact": impact, "reconciliation_rate": fmt.Sprintf("%.1f", rate)}, nil
 }
 
 func jsonRaw(v any) json.RawMessage {
