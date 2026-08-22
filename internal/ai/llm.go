@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -20,9 +21,9 @@ type LLMInvestigator struct {
 }
 
 type llmRequest struct {
-	Model    string    `json:"model"`
-	Messages []message `json:"messages"`
-	Temperature float64 `json:"temperature"`
+	Model       string    `json:"model"`
+	Messages    []message `json:"messages"`
+	Temperature float64   `json:"temperature"`
 	ResponseFormat *struct {
 		Type string `json:"type"`
 	} `json:"response_format,omitempty"`
@@ -41,6 +42,32 @@ type llmResponse struct {
 		Message string `json:"message"`
 		Type    string `json:"type"`
 	} `json:"error,omitempty"`
+}
+
+var (
+	rateMu         sync.Mutex
+	rateTokens     = 5.0
+	rateMaxTokens  = 5.0
+	rateRefillRate = 5.0 / 60.0 // 5 tokens per minute
+	lastRefillTime = time.Now()
+)
+
+// rateLimit enforces an in-memory token bucket rate limit (default: 5 calls/min)
+func rateLimit() error {
+	rateMu.Lock()
+	defer rateMu.Unlock()
+	now := time.Now()
+	elapsed := now.Sub(lastRefillTime).Seconds()
+	rateTokens += elapsed * rateRefillRate
+	if rateTokens > rateMaxTokens {
+		rateTokens = rateMaxTokens
+	}
+	lastRefillTime = now
+	if rateTokens < 1.0 {
+		return fmt.Errorf("rate limit exceeded: max 5 requests per minute")
+	}
+	rateTokens -= 1.0
+	return nil
 }
 
 var systemPrompt = `You are Reconcile Bound Ledger investigator — paper ledger forensics for Track 04.
@@ -66,7 +93,7 @@ Return ONLY JSON, no markdown, no extra text.`
 
 func NewLLMFromEnv() (*LLMInvestigator, bool) {
 	provider := strings.ToLower(os.Getenv("LLM_PROVIDER"))
-	if provider == "" || provider == "mock" {
+	if provider == "mock" {
 		return nil, false
 	}
 	key := os.Getenv("LLM_API_KEY")
@@ -77,14 +104,31 @@ func NewLLMFromEnv() (*LLMInvestigator, bool) {
 	if key == "" {
 		return nil, false
 	}
+
+	// Auto-detect Groq keys starting with "gsk_"
+	if provider == "" {
+		if strings.HasPrefix(key, "gsk_") {
+			provider = "groq"
+		} else {
+			provider = "openai"
+		}
+	}
+
 	base := os.Getenv("LLM_BASE_URL")
 	if base == "" {
-		base = "https://api.openai.com/v1"
+		if provider == "groq" {
+			base = "https://api.groq.com/openai/v1"
+		} else {
+			base = "https://api.openai.com/v1"
+		}
 	}
 	model := os.Getenv("LLM_MODEL")
 	if model == "" {
-		// cheap default, works with OpenAI
-		model = "gpt-4o-mini"
+		if provider == "groq" {
+			model = "llama-3.3-70b-versatile"
+		} else {
+			model = "gpt-4o-mini"
+		}
 	}
 	return &LLMInvestigator{
 		APIKey:  key,
@@ -106,13 +150,17 @@ func (l *LLMInvestigator) Investigate(ctx context.Context, b EvidenceBundle) (In
 		return Investigation{Finding: "INSUFFICIENT_EVIDENCE", Confidence: "LOW", CanAutoResolve: false}, nil
 	}
 
+	// Guardrail: in-memory rate limiting
+	if err := rateLimit(); err != nil {
+		return fallback(b, err)
+	}
+
 	// Build user content as JSON bundle so LLM has structured evidence
 	bundleJSON, _ := json.Marshal(b)
 	allowed := append([]string{}, b.Events...)
 	allowed = append(allowed, b.Settlements...)
 	allowed = append(allowed, b.LedgerIDs...)
 	if b.Exception != "" {
-		// exception id is allowed but NOT payment_id
 		allowed = append(allowed, b.Exception)
 	}
 	allowedStr := strings.Join(allowed, ", ")
@@ -138,7 +186,6 @@ func (l *LLMInvestigator) Investigate(ctx context.Context, b EvidenceBundle) (In
 	}
 	httpReq.Header.Set("Content-Type", "application/json")
 	httpReq.Header.Set("Authorization", "Bearer "+l.APIKey)
-	// OpenRouter recommended headers (optional but improves rate-limit)
 	if strings.Contains(l.BaseURL, "openrouter") {
 		httpReq.Header.Set("HTTP-Referer", "https://github.com/maczeo11/hisab")
 		httpReq.Header.Set("X-Title", "Hisab — Bound Ledger")
@@ -152,7 +199,6 @@ func (l *LLMInvestigator) Investigate(ctx context.Context, b EvidenceBundle) (In
 	respBytes, _ := io.ReadAll(resp.Body)
 
 	if resp.StatusCode != 200 {
-		// try to parse error, fallback to mock
 		return fallback(b, fmt.Errorf("llm %d: %s", resp.StatusCode, string(respBytes)))
 	}
 
@@ -165,7 +211,6 @@ func (l *LLMInvestigator) Investigate(ctx context.Context, b EvidenceBundle) (In
 	}
 	content := lr.Choices[0].Message.Content
 	content = strings.TrimSpace(content)
-	// strip markdown code block if present
 	content = strings.TrimPrefix(content, "```json")
 	content = strings.TrimPrefix(content, "```")
 	content = strings.TrimSuffix(content, "```")
@@ -176,20 +221,54 @@ func (l *LLMInvestigator) Investigate(ctx context.Context, b EvidenceBundle) (In
 		return fallback(b, fmt.Errorf("parse investigation json: %w body=%s", err, content))
 	}
 
-	// Grounding checks
-	if err := validateGrounding(b, inv); err != nil {
-		// fallback to mock on grounding fail — mock is deterministic and grounded
-		return fallback(b, fmt.Errorf("grounding failed: %w", err))
+	// Strict Guardrails & Grounding validation
+	if err := validateInvestigationGuardrails(b, inv); err != nil {
+		return fallback(b, fmt.Errorf("guardrails failed: %w", err))
 	}
 
 	return inv, nil
+}
+
+func validateInvestigationGuardrails(b EvidenceBundle, inv Investigation) error {
+	if inv.Finding == "INSUFFICIENT_EVIDENCE" {
+		return nil
+	}
+	// 1. Grounding check: evidence IDs must be subset of allowed IDs
+	if err := validateGrounding(b, inv); err != nil {
+		return err
+	}
+
+	// 2. Confidence validation
+	conf := strings.ToUpper(inv.Confidence)
+	if conf != "HIGH" && conf != "MEDIUM" && conf != "LOW" {
+		return fmt.Errorf("invalid confidence %q: must be HIGH, MEDIUM, or LOW", inv.Confidence)
+	}
+
+	// 3. Financial impact bounds
+	if inv.FinancialImpact < 0 {
+		return fmt.Errorf("negative financial impact %d", inv.FinancialImpact)
+	}
+	if b.Amount > 0 && inv.FinancialImpact > b.Amount*2 {
+		return fmt.Errorf("financial impact %d exceeds payment amount bounds", inv.FinancialImpact)
+	}
+
+	// 4. Auto-resolve safety check
+	if inv.CanAutoResolve {
+		if conf != "HIGH" {
+			return fmt.Errorf("can_auto_resolve requires HIGH confidence")
+		}
+		if inv.Finding != "MISSING_SETTLEMENT" && inv.Finding != "DUPLICATE_EVENT" {
+			return fmt.Errorf("can_auto_resolve not allowed for finding %s", inv.Finding)
+		}
+	}
+
+	return nil
 }
 
 func validateGrounding(b EvidenceBundle, inv Investigation) error {
 	if inv.Finding == "INSUFFICIENT_EVIDENCE" {
 		return nil
 	}
-	// evidence ids must be subset of bundle — only E/S/L, never exception/payment id
 	allowed := map[string]bool{}
 	for _, id := range b.Events {
 		allowed[id] = true
@@ -217,3 +296,4 @@ func fallback(b EvidenceBundle, cause error) (Investigation, error) {
 	inv, _ := m.Investigate(context.Background(), b)
 	return inv, nil
 }
+

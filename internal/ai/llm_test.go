@@ -79,3 +79,90 @@ func TestLLMInvestigator_FallbackOnBadEvidence(t *testing.T) {
 		t.Fatalf("expected fallback evidence E1, got %v", inv.Evidence)
 	}
 }
+
+func TestNewInvestigatorFromEnv_GroqDetection(t *testing.T) {
+	t.Setenv("LLM_PROVIDER", "")
+	t.Setenv("LLM_API_KEY", "gsk_test1234567890abcdef")
+	t.Setenv("LLM_BASE_URL", "")
+	t.Setenv("LLM_MODEL", "")
+
+	llm, ok := NewLLMFromEnv()
+	if !ok {
+		t.Fatal("expected Groq LLM to be detected and initialized")
+	}
+	if llm.BaseURL != "https://api.groq.com/openai/v1" {
+		t.Fatalf("expected Groq base URL, got %q", llm.BaseURL)
+	}
+	if llm.Model != "llama-3.3-70b-versatile" {
+		t.Fatalf("expected Groq default model llama-3.3-70b-versatile, got %q", llm.Model)
+	}
+}
+
+func TestRateLimit(t *testing.T) {
+	rateMu.Lock()
+	rateTokens = 1.0
+	rateMu.Unlock()
+
+	if err := rateLimit(); err != nil {
+		t.Fatalf("expected first token to succeed, got %v", err)
+	}
+	if err := rateLimit(); err == nil {
+		t.Fatal("expected rate limit error on immediate second call when tokens empty")
+	}
+
+	// Reset tokens for other tests
+	rateMu.Lock()
+	rateTokens = 5.0
+	rateMu.Unlock()
+}
+
+func TestValidateInvestigationGuardrails(t *testing.T) {
+	bundle := EvidenceBundle{
+		PaymentID:   "PAY-100",
+		Amount:      100000,
+		Events:      []string{"E1", "E2"},
+		Settlements: []string{"S1"},
+	}
+
+	// Valid investigation
+	valid := Investigation{
+		Finding:         "MISSING_SETTLEMENT",
+		FinancialImpact: 100000,
+		Evidence:        []string{"E1"},
+		Confidence:      "HIGH",
+		CanAutoResolve:  true,
+	}
+	if err := validateInvestigationGuardrails(bundle, valid); err != nil {
+		t.Fatalf("expected valid investigation to pass, got %v", err)
+	}
+
+	// Invalid confidence
+	badConf := valid
+	badConf.Confidence = "INVALID"
+	if err := validateInvestigationGuardrails(bundle, badConf); err == nil {
+		t.Fatal("expected error on invalid confidence")
+	}
+
+	// Negative financial impact
+	badImpact := valid
+	badImpact.FinancialImpact = -500
+	if err := validateInvestigationGuardrails(bundle, badImpact); err == nil {
+		t.Fatal("expected error on negative financial impact")
+	}
+
+	// Excessive financial impact beyond payment bounds
+	hugeImpact := valid
+	hugeImpact.FinancialImpact = 50000000
+	if err := validateInvestigationGuardrails(bundle, hugeImpact); err == nil {
+		t.Fatal("expected error on excessive financial impact")
+	}
+
+	// Unsafe auto-resolve with non-HIGH confidence
+	unsafeAuto := valid
+	unsafeAuto.Confidence = "MEDIUM"
+	unsafeAuto.CanAutoResolve = true
+	if err := validateInvestigationGuardrails(bundle, unsafeAuto); err == nil {
+		t.Fatal("expected error on can_auto_resolve with MEDIUM confidence")
+	}
+}
+
