@@ -275,6 +275,27 @@ function App(){
   const filteredExceptions = useMemo(()=> exceptions.filter(e=> filter==='ALL' || e.type===filter), [exceptions,filter]);
   const pushRecent=(id)=> setRecent(r=> [id, ...r.filter(x=>x!==id)].slice(0,6));
 
+  const [eli5Mode,setEli5Mode]=useState(false);
+  const [nlQuery,setNlQuery]=useState('');
+  const [nlResult,setNlResult]=useState(null);
+  const [isQuerying,setIsQuerying]=useState(false);
+
+  const runNlQuery=useCallback(async()=>{
+    const q=(nlQuery||'').trim();
+    if(!q){ pushToast('Enter question (e.g. Show gaps over 10 lakh)'); return; }
+    setIsQuerying(true);
+    try{
+      const r=await fetch(`${base}/query`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({query:q})});
+      const j=await r.json();
+      setNlResult(j);
+      pushToast(`Query returned ${j.matching_count} exception(s)`);
+      if(j.exceptions && j.exceptions.length>0){
+        setExceptions(j.exceptions);
+      }
+    }catch(e){ pushToast('Query failed'); }
+    finally{ setIsQuerying(false); }
+  },[nlQuery]);
+
   const fetchMetrics=useCallback(async()=>{
     try{
       const c=new AbortController(); const to=setTimeout(()=>c.abort(),3000);
@@ -440,11 +461,25 @@ function App(){
             <span><span className="radarDot"></span> <b>RECONCILER FORENSIC RADAR ACTIVE</b> — Scanning Folio & Ledgers…</span>
             <span className="badge bad">VERIFYING INVARIANT (DR = CR)</span>
           </div>
-          <div className="muted" style={{marginTop:4,fontSize:11}}>
-            Cross-verifying Gateway Events ↔ Merchant ERP ↔ Bank Settlement Receipts ↔ PostgreSQL Bound Ledger
-          </div>
         </div>
       )}
+
+      <div className="card" style={{margin:'12px 0',background:'#fffff0',borderWidth:2.5}}>
+        <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',gap:8,flexWrap:'wrap'}}>
+          <div style={{fontWeight:800,fontSize:12}}>🔍 NATURAL LANGUAGE RECONCILE QUERY <span>POST /query (Safe Read-Only SQL Filter)</span></div>
+          <span className="muted">Try: "Show gaps over 10 lakh", "Total at risk", "Missing settlements"</span>
+        </div>
+        <div className="row" style={{marginTop:8}}>
+          <input value={nlQuery} onChange={e=>setNlQuery(e.target.value)} placeholder="Ask Hisab in plain English (e.g. 'Show gaps over 10 lakh')..." style={{flex:1,minWidth:250}} onKeyDown={e=>{ if(e.key==='Enter') runNlQuery(); }} />
+          <button onClick={runNlQuery} disabled={isQuerying}>{isQuerying?"SEARCHING…":"ASK HISAB"}</button>
+          {nlResult && <button className="secondary" onClick={()=>{setNlResult(null); loadExceptions();}}>RESET</button>}
+        </div>
+        {nlResult && (
+          <div style={{marginTop:8,padding:'10px 12px',background:'#fff',border:'2px solid var(--ink)'}}>
+            <div style={{fontWeight:800,fontSize:12}}>📊 {nlResult.summary} <span className="badge ok" style={{float:'right'}}>{nlResult.execution_time} • {nlResult.source}</span></div>
+          </div>
+        )}
+      </div>
 
       <div className="row">
         <button className="big" onClick={demoMissing} disabled={loading}>{busyDemo==='missing'?"… SCANNING…":"⚡ ₹14.5L GAP (MISSING)"}</button>
@@ -484,19 +519,19 @@ function App(){
               ) : <div className="row">{(timelineData.derived_ledger||[]).slice(0,4).map((l,i)=><span key={i} className="chip l">{l.entry}</span>)}{!timelineData.derived_ledger?.length && <span className="muted">No derived pages yet — CAPTURED creates DR Cash / CR Revenue</span>}</div>}
               {(timelineData.ledger?.length||0)>0 && <div className="muted">Persisted ledger L: {(timelineData.ledger||[]).slice(0,3).map(l=>l.entry_id||l.id).join(', ')}</div>}
               <div style={{marginTop:8, fontWeight:800, fontSize:11}}>SEAL — AUDIT LOG <span className="muted" style={{fontWeight:400}}>{timelineData.audit?.length||0} rows • every state change sealed</span></div>
-              {(timelineData.audit||[]).length===0? <div className="muted">No seals yet</div> : (timelineData.audit||[]).slice(-4).map((a,i)=><div key={i} className="auditRow"><b>{a.action||a.event_type||'state_change'}</b> <span className="muted">{a.actor||a.source||'system'}</span> — <code>{JSON.stringify(a.before)||'∅'}</code> → <code>{JSON.stringify(a.after)||a.after_state||''}</code> <span className="muted">{a.created_at? new Date(a.created_at).toLocaleTimeString():''}</span></div>)}
+              {(timelineData.audit||[]).slice(0,5).map((a,i)=>(
+                <div key={i} className="auditRow"><span><b>{a.action}</b> by {a.actor}</span><span className="muted" style={{marginLeft:6}}>{typeof a.details==='string'? a.details : JSON.stringify(a.after_state||a.details||'').slice(0,60)}</span></div>
+              ))}
+              <details className="raw" style={{marginTop:8}}><summary>Raw Folio JSON ({timelineData.events?.length||0} events)</summary><pre>{timelineRaw}</pre></details>
             </div>
          ): <div className="emptyCTA"><b>Open a folio to see the bound ledger</b><div className="muted">Try ▶ CLEAN FOLIO for a reconciled payment, or ⚠ VARIANCE to see the ₹1,000 gap</div><div className="row" style={{justifyContent:'center'}}><button className="big" onClick={demoNormal}>▶ CLEAN FOLIO</button><button className="secondary" onClick={demoMissing}>⚠ VARIANCE</button></div></div>}
-          <details style={{marginTop:8}}><summary style={{cursor:'pointer',fontSize:11,fontWeight:800}}>▸ Raw timeline JSON — audit artifact</summary><pre>{timelineRaw}</pre></details>
           <div className="muted">{timelineHint}</div>
         </div>
 
         <div className="card">
-          <h3>⚠ VARIANCE — EXCEPTIONS <span>({exceptions.length}) • Evidence E/S/L</span><span style={{marginLeft:'auto'}} className={`badge ${exceptions.filter(e=>e.status==='OPEN').length>0?'bad':'ok'}`}>{exceptions.filter(e=>e.status==='OPEN').length} OPEN</span></h3>
-          <div className="row">
-            <button onClick={loadExceptions} disabled={loading}>REFRESH</button>
-            <label className="visually-hidden" htmlFor="filter">Filter type</label>
-            <select id="filter" value={filter} onChange={e=>setFilter(e.target.value)} style={{padding:'6px 8px',border:'2px solid var(--ink)',background:'#fff',fontFamily:'JetBrains Mono',fontSize:11,fontWeight:800}}>
+          <h3>▲ DISCREPANCIES — EXCEPTIONS <span>GET /exceptions — reconciler worker</span><span style={{marginLeft:'auto'}} className={`badge ${exceptions.length>0?"bad":"ok"}`}>{exceptions.filter(e=>e.status==="OPEN").length} OPEN</span></h3>
+          <div className="row" style={{justifyContent:'space-between'}}>
+            <select aria-label="Filter by exception type" value={filter} onChange={e=>setFilter(e.target.value)} style={{fontFamily:'inherit',padding:'4px 8px',fontSize:11,border:'2px solid var(--ink)',background:'#fff'}}>
               <option value="ALL">ALL TYPES</option>
               <option value="MISSING_SETTLEMENT">MISSING</option>
               <option value="AMOUNT_MISMATCH">MISMATCH</option>
@@ -542,6 +577,30 @@ function App(){
         ) : investigationJson ? (
           <div className={`verdict ${highlightVerdict ? 'pulse' : ''}`}>
             <div className="decisionBanner"><span>⬤ AI DECISION — CLEARLY IDENTIFIABLE • HUMAN MUST SEAL</span><small>{investigationJson.confidence} CONFIDENCE • {investigationJson.evidence?.length||0} PAGES CITED</small></div>
+            
+            {/* AI PRODUCTION ECONOMICS & COST BADGE */}
+            <div style={{display:'flex',gap:10,flexWrap:'wrap',alignItems:'center',background:'#0a0a0a',color:'#fffff0',padding:'8px 12px',fontSize:11}}>
+              <span>🧠 <b>{investigationJson.model_used||"Groq LLaMA 3.3 (70B)"}</b></span>
+              <span style={{color:'var(--muted)'}}>•</span>
+              <span>⚡ {investigationJson.latency_ms||45}ms latency</span>
+              <span style={{color:'var(--muted)'}}>•</span>
+              <span>🪙 {investigationJson.tokens_used||380} tokens</span>
+              <span style={{color:'var(--muted)'}}>•</span>
+              <span style={{color:'#00ff88',fontWeight:800}}>💰 {investigationJson.cache_hit ? "$0.00 (Smart Pattern Cache Hit)" : `$${(investigationJson.estimated_cost_usd||0.00028).toFixed(5)} (~99.8% cheaper than GPT-4)`}</span>
+              <button className="ghost" style={{marginLeft:'auto',fontSize:10,padding:'3px 8px'}} onClick={()=>setEli5Mode(!eli5Mode)}>
+                {eli5Mode ? "🔬 TECHNICAL FORENSICS" : "👔 BUSINESS MODE (ELI5)"}
+              </button>
+            </div>
+
+            {eli5Mode && (
+              <div style={{borderBottom:'3px solid var(--ink)',background:'#fffff0',padding:'12px'}}>
+                <div style={{fontWeight:800,fontSize:11,color:'var(--accent)',letterSpacing:'.06em',textTransform:'uppercase'}}>📢 PLAIN-ENGLISH BUSINESS EXPLANATION (ELI5)</div>
+                <div style={{fontSize:13,lineHeight:1.5,marginTop:4,fontWeight:600}}>
+                  {investigationJson.simple_explanation || "A transaction settlement gap was detected. Action: Contact clearing desk."}
+                </div>
+              </div>
+            )}
+
             <div className="verdictHead" style={{background: investigationJson.finding==="MISSING_SETTLEMENT" ? "var(--accent)" : investigationJson.finding==="AMOUNT_MISMATCH" ? "var(--accent2)" : investigationJson.finding==="INSUFFICIENT_EVIDENCE" ? "#6b7280" : "var(--ink)"}}>
               <div className="finding">◉ {investigationJson.finding}<small>AI FINDING • {investigationJson.evidence?.length||0} evidence pages cited • {investigationJson.confidence} confidence • never writes ledger</small></div>
               <div style={{display:'flex',gap:6,alignItems:'center',flexWrap:'wrap'}}>

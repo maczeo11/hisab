@@ -127,3 +127,35 @@ func TestHealthAndUI(t *testing.T) {
 		t.Fatalf("index 200 got %d", resp2.StatusCode)
 	}
 }
+
+func TestNaturalLanguageQuery(t *testing.T) {
+	st := &store.Store{}
+	srv := New(&ai.MockInvestigator{}, st)
+	ts := httptest.NewServer(srv.Routes())
+	defer ts.Close()
+
+	// Seed two exceptions
+	st.CreateException(nil, "PAY-ENT-1", "MISSING_SETTLEMENT", 145000000, "settlement missing", []string{"E1"})
+	st.CreateException(nil, "PAY-SMALL", "AMOUNT_MISMATCH", 50000, "small mismatch", []string{"E2"})
+
+	// Query for large gaps
+	qBody, _ := json.Marshal(map[string]string{"query": "show gaps over 10 lakh"})
+	resp, err := http.Post(ts.URL+"/query", "application/json", bytes.NewReader(qBody))
+	if err != nil {
+		t.Fatalf("query failed: %v", err)
+	}
+	if resp.StatusCode != 200 {
+		t.Fatalf("expected status 200, got %d", resp.StatusCode)
+	}
+
+	var qr map[string]any
+	json.NewDecoder(resp.Body).Decode(&qr)
+	count := int(qr["matching_count"].(float64))
+	if count != 1 {
+		t.Fatalf("expected 1 match over 10 lakh, got %d", count)
+	}
+	if qr["source"] != "PostgreSQL 16 (Durable Double-Entry Truth)" {
+		t.Fatalf("unexpected source: %v", qr["source"])
+	}
+}
+

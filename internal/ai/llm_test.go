@@ -184,3 +184,58 @@ func TestValidateInvestigationGuardrails(t *testing.T) {
 	}
 }
 
+func TestInvestigation_CostAndCache(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		inv := Investigation{
+			Finding:          "MISSING_SETTLEMENT",
+			FinancialImpact:  100000,
+			LikelyCause:      "settlement missing",
+			Evidence:         []string{"E1"},
+			Confidence:       "HIGH",
+			CanAutoResolve:   false,
+		}
+		b, _ := json.Marshal(inv)
+		resp := map[string]any{
+			"choices": []map[string]any{{"message": map[string]any{"content": string(b)}}},
+		}
+		json.NewEncoder(w).Encode(resp)
+	}))
+	defer srv.Close()
+
+	t.Setenv("LLM_PROVIDER", "groq")
+	t.Setenv("LLM_API_KEY", "gsk_test123")
+	t.Setenv("LLM_BASE_URL", srv.URL)
+	t.Setenv("LLM_MODEL", "llama-3.3-70b-versatile")
+
+	llm, _ := NewLLMFromEnv()
+	bundle := EvidenceBundle{PaymentID: "PAY-CACHE-1", Amount: 100000, Events: []string{"E1"}}
+
+	// First call -> fresh LLM call
+	inv1, err := llm.Investigate(context.Background(), bundle)
+	if err != nil {
+		t.Fatalf("first call failed: %v", err)
+	}
+	if inv1.CacheHit {
+		t.Fatal("expected first call to not be a cache hit")
+	}
+	if inv1.TokensUsed <= 0 {
+		t.Fatalf("expected tokens_used > 0, got %d", inv1.TokensUsed)
+	}
+	if inv1.SimpleExplanation == "" {
+		t.Fatal("expected non-empty simple_explanation")
+	}
+
+	// Second call -> smart pattern cache hit ($0 cost, 1ms)
+	inv2, err := llm.Investigate(context.Background(), bundle)
+	if err != nil {
+		t.Fatalf("second call failed: %v", err)
+	}
+	if !inv2.CacheHit {
+		t.Fatal("expected second call to be a cache hit")
+	}
+	if inv2.EstimatedCostUSD != 0.0 {
+		t.Fatalf("expected cache hit cost $0.00, got %f", inv2.EstimatedCostUSD)
+	}
+}
+
+
