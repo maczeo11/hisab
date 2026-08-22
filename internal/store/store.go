@@ -546,6 +546,36 @@ func (s *Store) Metrics(ctx context.Context) (map[string]any, error) {
 	return map[string]any{"total_payments": totalPayments, "total_exceptions": totalExceptions, "open_exceptions": open, "total_impact": impact, "reconciliation_rate": fmt.Sprintf("%.1f", rate)}, nil
 }
 
+func (s *Store) LogLLMInteraction(ctx context.Context, entityID string, requestJSON, responseJSON []byte, err error) error {
+	errMsg := ""
+	if err != nil {
+		errMsg = err.Error()
+	}
+	details := map[string]any{
+		"request":   json.RawMessage(requestJSON),
+		"response":  json.RawMessage(responseJSON),
+		"error":     errMsg,
+		"timestamp": time.Now().Format(time.RFC3339),
+	}
+	if s.Pool == nil {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if s.memAudit == nil {
+			s.memAudit = make(map[string][]map[string]any)
+		}
+		s.memAudit[entityID] = append(s.memAudit[entityID], map[string]any{
+			"action":    "llm_investigation",
+			"actor":     "AI_INVESTIGATOR",
+			"details":   details,
+			"timestamp": time.Now(),
+		})
+		return nil
+	}
+	_, dbErr := s.Pool.Exec(ctx, `INSERT INTO audit_log(entity_id, action, actor, before_state, after_state) VALUES($1, 'llm_investigation', 'AI_INVESTIGATOR', $2, $3)`,
+		entityID, jsonRaw(map[string]string{"type": "prompt"}), jsonRaw(details))
+	return dbErr
+}
+
 func jsonRaw(v any) json.RawMessage {
 	b, _ := json.Marshal(v)
 	return b
@@ -556,3 +586,4 @@ func strOr(s *string, d string) string {
 	}
 	return d
 }
+

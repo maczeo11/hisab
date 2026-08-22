@@ -52,6 +52,9 @@ services:
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       LLM_BASE_URL: ${LLM_BASE_URL:-https://api.openai.com/v1}
       LLM_MODEL: ${LLM_MODEL:-gpt-4o-mini}
+      BUS: ${BUS:-}
+      BUS_BROKERS: ${BUS_BROKERS:-redpanda:9092}
+      BUS_TOPIC: ${BUS_TOPIC:-payments}
     ports:
       - "8080:8080"
 

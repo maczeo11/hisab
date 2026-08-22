@@ -1,12 +1,16 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"io"
+	"log"
 	"net/http"
+	"os"
 	"time"
 
 	"hisab/internal/ai"
+	"hisab/internal/bus"
 	"hisab/internal/reconcile"
 	"hisab/internal/store"
 )
@@ -15,20 +19,31 @@ type Server struct {
 	Investigator ai.Investigator
 	Store        *store.Store
 	Reconciler   *reconcile.Worker
+	Bus          bus.Bus
 }
 
 func New(inv ai.Investigator, st *store.Store) *Server {
 	if st == nil {
 		st = &store.Store{}
 	}
-	return &Server{Investigator: inv, Store: st}
+	return &Server{Investigator: inv, Store: st, Bus: &bus.NopBus{}}
 }
 
 func NewWithReconciler(inv ai.Investigator, st *store.Store, rec *reconcile.Worker) *Server {
 	if st == nil {
 		st = &store.Store{}
 	}
-	return &Server{Investigator: inv, Store: st, Reconciler: rec}
+	return &Server{Investigator: inv, Store: st, Reconciler: rec, Bus: &bus.NopBus{}}
+}
+
+func NewWithBus(inv ai.Investigator, st *store.Store, rec *reconcile.Worker, b bus.Bus) *Server {
+	if st == nil {
+		st = &store.Store{}
+	}
+	if b == nil {
+		b = &bus.NopBus{}
+	}
+	return &Server{Investigator: inv, Store: st, Reconciler: rec, Bus: b}
 }
 
 func (s *Server) Routes() http.Handler {
@@ -150,9 +165,21 @@ func (s *Server) handlePostEvent(w http.ResponseWriter, r *http.Request) {
 		ev.Source = "GATEWAY"
 	}
 	code, msg := s.Store.IngestEvent(r.Context(), ev, body)
-	// trigger reconcile on settlement events (CAPTURED missing is handled by ticker/manual reconcile)
-	if s.Reconciler != nil && (req.EventType == "SETTLEMENT_PENDING" || req.EventType == "SETTLED") {
-		go s.Reconciler.Reconcile(r.Context(), req.PaymentID)
+	// bus: publish accepted events to Redpanda if enabled, else fallback to direct reconcile
+	if code == 202 || code == 200 {
+		if s.Bus != nil && s.Bus.Enabled() {
+			if err := s.Bus.Publish(r.Context(), req.PaymentID, body); err != nil {
+				log.Printf("bus publish failed (%v), falling back to direct reconcile", err)
+				if s.Reconciler != nil && (req.EventType == "SETTLEMENT_PENDING" || req.EventType == "SETTLED" || req.EventType == "CAPTURED") {
+					go s.Reconciler.Reconcile(context.Background(), req.PaymentID)
+				}
+			}
+		} else {
+			// in-process fallback (default `make up`)
+			if s.Reconciler != nil && (req.EventType == "SETTLEMENT_PENDING" || req.EventType == "SETTLED") {
+				go s.Reconciler.Reconcile(context.Background(), req.PaymentID)
+			}
+		}
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(code)
@@ -283,7 +310,16 @@ func (s *Server) handleInvestigate(w http.ResponseWriter, r *http.Request) {
 			bundle = ai.EvidenceBundle{PaymentID: id, Events: []string{}}
 		}
 	}
-	inv, _ := s.Investigator.Investigate(r.Context(), bundle)
+	inv, err := s.Investigator.Investigate(r.Context(), bundle)
+	if os.Getenv("LLM_AUDIT_ENABLED") != "false" && s.Store != nil {
+		reqBytes, _ := json.Marshal(bundle)
+		respBytes, _ := json.Marshal(inv)
+		entityID := bundle.PaymentID
+		if entityID == "" {
+			entityID = id
+		}
+		_ = s.Store.LogLLMInteraction(r.Context(), entityID, reqBytes, respBytes, err)
+	}
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(inv)
 }

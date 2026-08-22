@@ -8,6 +8,7 @@ import (
 
 	"hisab/internal/ai"
 	"hisab/internal/api"
+	"hisab/internal/bus"
 	"hisab/internal/reconcile"
 	"hisab/internal/store"
 )
@@ -38,19 +39,30 @@ func main() {
 	}
 
 	inv := ai.NewInvestigatorFromEnv()
-	if _, ok := inv.(*ai.LLMInvestigator); ok {
-		log.Printf("LLM investigator enabled: provider=%s model=%s base=%s", os.Getenv("LLM_PROVIDER"), os.Getenv("LLM_MODEL"), os.Getenv("LLM_BASE_URL"))
+	if llm, ok := inv.(*ai.LLMInvestigator); ok {
+		log.Printf("LLM investigator enabled: model=%s base=%s", llm.Model, llm.BaseURL)
 	} else {
-		log.Printf("using mock investigator (set LLM_PROVIDER=openai and LLM_API_KEY to enable LLM)")
+		log.Printf("using mock investigator (set LLM_API_KEY to enable LLM)")
+	}
+
+	// bus: redpanda if BUS=redpanda else NopBus (keeps `make up` one-command)
+	b := bus.NewFromEnv()
+	if b.Enabled() {
+		log.Printf("bus enabled: brokers topic payments")
+	} else {
+		log.Printf("bus disabled: using in-process reconcile (set BUS=redpanda to enable)")
 	}
 
 	// start reconciler ticker with cancellable context
 	rec := reconcile.New(st)
 	rec.Start(ctx)
 	log.Printf("reconciler ticker %s", rec.Interval)
+	// start bus consumer (no-op if NopBus)
+	bus.StartConsumer(ctx, b, rec.Reconcile)
+	defer b.Close()
 	defer cancel()
 
-	srv := api.NewWithReconciler(inv, st, rec)
+	srv := api.NewWithBus(inv, st, rec, b)
 	log.Printf("Hisab listening on :%s", port)
 	if err := http.ListenAndServe(":"+port, srv.Routes()); err != nil {
 		log.Fatal(err)
