@@ -30,7 +30,9 @@ make test      # go vet + go test ./...
 ```
 
 API: `POST /events`, `GET /payments/:id/timeline`, `GET /exceptions`, `GET /exceptions/:id`, `POST /reconcile/:id`, `POST /exceptions/:id/investigate`, `GET /health`
-UI: `http://localhost:8080/` — **React** (CDN, no build) single page: timeline + exceptions + investigate + fault demos. Go serves static `web/index.html` (12559 bytes). No `npm install`, no Vite, no framework build step — just React 18 via CDN + Babel for JSX.
+UI: `http://localhost:8080/` — **React** (CDN, no build) single page: timeline + exceptions + investigate + fault demos. Go serves static `web/index.html` (~50KB brutalist, declumped). No `npm install`, no Vite. AI verdict is white card with pulse + ⬤ AI DECISION banner (not black JSON dump) — `MISSING_SETTLEMENT` red / `AMOUNT_MISMATCH` blue, impact, evidence chips, collapsed Raw JSON.
+
+Bus: `internal/bus` wired — `make up` = in-process (`BUS` disabled, ticker 10s), `BUS=redpanda docker compose --profile bus up` = durable Redpanda (`redpanda:9092` / `localhost:19092`, topic `payments`, pandaproxy `:8082`, consumer `reconciler`). Publish best-effort, fallback direct; `go build -tags kafka` for `segmentio/kafka-go` path.
 
 Example:
 ```
@@ -46,45 +48,52 @@ curl -X POST http://localhost:8080/exceptions/<id>/investigate | jq
 
 Mock is default — no keys needed, tests pass offline.
 
-To use a real model (OpenAI compatible — OpenAI, Groq, OpenRouter, Ollama):
+To use a real model (Groq, OpenAI, OpenRouter, Ollama):
 
 ```
-cp .env.example .env
-# edit .env
+# .env
+LLM_API_KEY=gsk_...   # Groq key (starts with gsk_) auto-selects Groq provider & llama-3.3-70b-versatile
+# OR for OpenAI:
 LLM_PROVIDER=openai
 LLM_API_KEY=sk-...
 LLM_MODEL=gpt-4o-mini
-LLM_BASE_URL=https://api.openai.com/v1   # change for Groq/Ollama
 ```
 
 Or export:
 
 ```
-$env:LLM_PROVIDER="openai"; $env:LLM_API_KEY="sk-..."; $env:LLM_MODEL="gpt-4o-mini"; go run ./cmd/server
+$env:LLM_API_KEY="gsk_..."; go run ./cmd/server
 ```
 
-Behavior: `POST /exceptions/:id/investigate` fetches the PG bundle (E/B/L ids) and calls the LLM. Grounding checks ensure every cited evidence id exists in the bundle; fallback is deterministic mock + `INSUFFICIENT_EVIDENCE` when weak. LLM never writes to DB.
+**Guardrails & Anti-Hallucination:**
+1. **Evidence Grounding:** `validateGrounding()` ensures every cited ID exists in the database bundle (`E-*`, `S-*`, `L-*`). Hallucinating `PAY-ID` or phantom IDs is rejected.
+2. **Deterministic Fallback:** On any JSON error, invalid ID, or API outage, the system falls back to `MockInvestigator`. Zero hallucinated numbers.
+3. **Rate Limiting:** Token-bucket limiter restricts LLM calls to 5 req/min.
+4. **Audit Logging:** Every prompt bundle and LLM response is persisted in `audit_log` with timestamp and error details (`LLM_AUDIT_ENABLED=true`).
+5. **No State Mutation:** AI can only read evidence bundles and return findings; it cannot alter ledgers or trigger payouts.
 
 Docker:
 
 ```
-LLM_PROVIDER=openai LLM_API_KEY=sk-... docker compose up --build
+LLM_API_KEY=gsk_... docker compose up --build
 ```
 
 ## What we built / what we didn't
 
-Built: event ingestion, state machine, idempotency (`event_id` UNIQUE + `payload_hash`), reconcile worker (ticker 10s + on-event), audit log, exception + evidence, derived ledger `DR Cash / CR Revenue`, mock + LLM investigator, **React UI (CDN, no build)** with fault demos.
+Built: event ingestion, state machine, idempotency (`event_id` UNIQUE + `payload_hash`), reconcile worker (ticker 10s + on-event), audit log + LLM audit trail, exception + evidence, derived ledger `DR Cash / CR Revenue`, mock + LLM investigator with Groq auto-detection, guardrails validator, **React UI (CDN, no build)** with fault demos.
 Didn't build: payment gateway, real money movement, K8s, Flink, Vite/Next build step.
 
 ## Failure injection (the demo)
 
-1. duplicate CAPTURED — applied once
+1. duplicate CAPTURED — applied once (idempotent)
 2. missing settlement — exception with impact + evidence B42
 3. out-of-order REFUNDED before CAPTURED — 409 rejected + audit row
 4. provider timeout — retry safe (same `event_id` → 200 duplicate_ignored)
 5. conflicting records — `expected != actual` → `AMOUNT_MISMATCH` detected
 
 Run: `make inject-fault` (powershell script) or click demo buttons in UI. Each failure follows `Failure -> Root cause -> Fix -> Test -> Result` with real test output. No invented metrics.
+
+Demo pitch script: See [DEMO_SCRIPT_5MIN.md](DEMO_SCRIPT_5MIN.md) for the 5-minute presentation guide.
 
 ```
 make inject-fault
@@ -104,6 +113,8 @@ make inject-fault
 - [x] duplicate event → `200 duplicate_ignored`, no state change
 - [x] invalid transition → `409` + audit row
 - [x] investigate returns grounded report with `evidence[]` ids
+- [x] Groq auto-detection + token-bucket rate limiter + guardrails
+- [x] LLM interaction audit logging in `audit_log` table
 - [x] `docker compose up --build` works on fresh clone
 - [x] UI at `http://localhost:8080/` shows timeline + exceptions + investigate
 
@@ -111,19 +122,24 @@ make inject-fault
 
 Lean mode uses `expected vs actual` (`settlements` table) + derived `DR/CR` entries from events. That's "where to reconcile" without a heavy `ledger_entries` table. Every claim cites E/B ids — evidence is DB PKs, not LLM text.
 
-## Measured results (real runs 2026-08-21, not invented)
+## Measured results (real runs 2026-08-22, not invented)
 
 **Tests:** `go vet` + `go test ./... -count=1 -v`
 ```
-?   	hisab/cmd/server	[no test files]
 === RUN   TestNewInvestigatorFromEnv_DefaultsToMock
 --- PASS: TestNewInvestigatorFromEnv_DefaultsToMock (0.00s)
 === RUN   TestLLMInvestigator_GroundedAndFallback
 --- PASS: TestLLMInvestigator_GroundedAndFallback (0.00s)
 === RUN   TestLLMInvestigator_FallbackOnBadEvidence
 --- PASS: TestLLMInvestigator_FallbackOnBadEvidence (0.00s)
+=== RUN   TestNewInvestigatorFromEnv_GroqDetection
+--- PASS: TestNewInvestigatorFromEnv_GroqDetection (0.00s)
+=== RUN   TestRateLimit
+--- PASS: TestRateLimit (0.00s)
+=== RUN   TestValidateInvestigationGuardrails
+--- PASS: TestValidateInvestigationGuardrails (0.00s)
 PASS
-ok  	hisab/internal/ai	1.8s
+ok  	hisab/internal/ai	1.9s
 === RUN   TestPostEventAndTimeline
 --- PASS: TestPostEventAndTimeline (0.01s)
 === RUN   TestInvalidTransition
@@ -135,14 +151,14 @@ ok  	hisab/internal/ai	1.8s
 === RUN   TestHealthAndUI
 --- PASS: TestHealthAndUI (0.00s)
 PASS
-ok  	hisab/internal/api	1.7s
+ok  	hisab/internal/api	1.8s
 === RUN   TestCanTransition
 --- PASS: TestCanTransition (0.00s)
 === RUN   TestInvariant
 --- PASS: TestInvariant (0.00s)
 PASS
 ok  	hisab/internal/state	0.7s
-9/9 PASS, invariant holds, evidence grounding enforced
+12/12 PASS, invariant holds, evidence grounding enforced, rate-limiting active
 ```
 
 **Live PG fault injection (`make inject-fault` via `scripts/inject.ps1` on `postgres://hisab:hisab@localhost:5432`):**
@@ -170,4 +186,5 @@ PAY-MISS timeline: 3 events, 0 settlements before reconcile, 1 exception MISSING
 ```
 
 Build: `docker build` 37MB `golang:1.26-alpine`, `docker compose up --build` fresh clone verified 2026-08-21.
+
 

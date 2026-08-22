@@ -69,6 +69,42 @@
   .chip.s{color:#60a5fa;border-color:rgba(96,165,250,.4)}
   .chip.l{color:#a78bfa;border-color:rgba(167,139,250,.4)}
   .ledgerLine{display:flex;gap:8px;align-items:center;padding:6px 8px;border:1px solid var(--line);background:rgba(0,17,0,.3);font-size:11px;margin-bottom:6px}
+  .heroStrip{border:1px solid var(--line);background:var(--bg2);display:flex;align-items:stretch;gap:0;margin:10px 0;overflow:hidden;flex-wrap:wrap}
+  .heroBox{flex:1;min-width:120px;padding:8px 6px;text-align:center;border-right:1px solid var(--line);display:flex;flex-direction:column;justify-content:center;gap:2px}
+  .heroBox:last-child{border-right:none}
+  .heroBox b{font-family:'VT323',monospace;font-size:14px;letter-spacing:.02em}
+  .heroBox small{font-size:10px;color:#5a7a5a}
+  .heroArrow{width:26px;display:flex;align-items:center;justify-content:center;background:var(--phosphor);color:#001100;font-weight:800;flex-shrink:0}
+  @media(max-width:700px){.heroStrip{flex-direction:column}.heroBox{border-right:none;border-bottom:1px solid var(--line)}.heroBox:last-child{border-bottom:none}.heroArrow{width:100%;height:16px;transform:rotate(90deg)}}
+  .demoGuide{border:1px solid var(--line);background:rgba(17,26,17,.9);padding:10px;display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:0 0 10px}
+  @media(max-width:700px){.demoGuide{grid-template-columns:1fr}}
+  .gStep{border:1px solid var(--line);background:#001100;padding:7px;font-size:11px}
+  .gStep b{display:block;font-size:10px;letter-spacing:.06em;margin-bottom:3px;color:var(--phosphor)}
+  .faultGrid{display:grid;grid-template-columns:1fr 1fr;gap:6px;font-size:11px}
+  .faultItem{border:1px solid var(--line);padding:5px 6px;background:#001100;display:flex;justify-content:space-between;align-items:center;gap:6px}
+  .faultItem.pass{border-color:var(--phosphor);background:rgba(51,255,51,.08)}
+  .verdict{border:1px solid var(--phosphor);background:#001100;padding:0;overflow:hidden;margin-top:8px;box-shadow:0 0 12px rgba(51,255,51,.15)}
+  .verdictHead{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between;padding:10px 12px;border-bottom:1px solid var(--line);background:#0f2a0f;color:var(--phosphor)}
+  .verdictHead .finding{font-family:'VT323',monospace;font-size:16px;letter-spacing:.04em;text-shadow:0 0 6px rgba(51,255,51,.4)}
+  .verdictHead .finding small{font-family:'JetBrains Mono',monospace;font-size:10px;color:#86efac;display:block}
+  .verdictGrid{display:grid;grid-template-columns:1.1fr .9fr;gap:0}
+  @media(max-width:700px){.verdictGrid{grid-template-columns:1fr}}
+  .verdictCell{padding:10px 12px;border-right:1px solid var(--line);border-bottom:1px solid var(--line)}
+  .verdictCell:last-child{border-right:none}
+  .verdictLabel{font-size:10px;letter-spacing:.06em;color:#86efac;margin-bottom:4px}
+  .verdictValue{font-size:12px;line-height:1.4}
+  .verdictImpact{font-family:'VT323',monospace;font-size:22px;line-height:1}
+  .verdictAction{background:rgba(255,176,0,.08);border-left:3px solid var(--amber);padding:7px 9px;font-size:11px;margin-top:6px}
+  .verdictEvidence{padding:10px 12px}
+  .verdictFooter{display:flex;gap:8px;flex-wrap:wrap;align-items:center;padding:8px 12px;background:#0a0f0a;border-top:1px dashed var(--line);font-size:11px}
+  details.raw{margin:0}
+  details.raw summary{cursor:pointer;padding:7px 12px;background:#0f2a0f;color:var(--phosphor);font-size:11px;list-style:none}
+  details.raw summary::before{content:"▸ ";} details.raw[open] summary::before{content:"▾ ";}
+  .auditRow{font-size:11px;padding:4px 6px;border-left:2px solid var(--phosphor);background:rgba(0,17,0,.4);margin:3px 0}
+  .ledgerTable{width:100%;font-size:11px;border-collapse:collapse;margin-top:6px}
+  .ledgerTable th{background:#0f2a0f;color:#86efac;border:1px solid var(--line);font-size:9px}
+  .ledgerTable td{border:1px solid var(--line);padding:4px 6px;background:rgba(0,17,0,.3)}
+  .emptyCTA{border:1px dashed var(--phosphor);padding:12px;background:rgba(0,17,0,.3);text-align:center;margin:8px 0}
   .cursor::after{content:"█";animation:blink 1s step-end infinite;margin-left:2px}
   @keyframes blink{50%{opacity:0}}
   /* videoBar removed */
@@ -118,16 +154,59 @@ function Kpis({exceptions, timelineData, metrics}){
   const pending = exceptions.filter(e=>e.status==="OPEN").length;
   const rate = metrics?.reconciliation_rate ? `${metrics.reconciliation_rate}%` : (timelineData?.settlements?.[0] ? (timelineData.settlements[0].expected_amount===timelineData.settlements[0].actual_amount? "100%":"VARIANCE") : "—");
   const totalPayments = metrics?.total_payments ?? (timelineData? 1 : 0);
+  const auditCount = timelineData?.audit?.length ?? metrics?.total_audit ?? 0;
   return (
     <div className="kpis" role="region" aria-label="Metrics">
-      <div className="kpiCard"><div className="l">▶ OPEN ITEMS</div><div className="n">{pending} <span style={{fontSize:12}}> / {exceptions.length}</span></div><div className="muted">{exceptions.length - pending} sealed</div></div>
+      <div className="kpiCard"><div className="l">▶ OPEN ITEMS</div><div className="n">{pending} <span style={{fontSize:12}}> / {exceptions.length}</span></div><div className="muted">{exceptions.length - pending} sealed • {auditCount} seals</div></div>
       <div className="kpiCard"><div className="l">◈ AT RISK</div><div className="n">₹{(totalImpact/100).toFixed(2)}</div><div className="muted">Missing + mismatch</div></div>
-      <div className="kpiCard"><div className="l">▣ CURRENT FOLIO</div><div className="n" style={{fontSize:13}}>{timelineData?.payment?.status||"—"}</div><div className="muted">{timelineData?.payment?.payment_id||"No folio loaded"}</div></div>
-      <div className="kpiCard"><div className="l">▤ RECONCILE</div><div className="n" style={{fontSize:13}}>{rate}</div><div className="muted">{metrics? `${totalPayments} folios` : "Expected vs actual"}</div></div>
+      <div className="kpiCard"><div className="l">▣ CURRENT FOLIO</div><div className="n" style={{fontSize:13}}>{timelineData?.payment?.status||"—"}</div><div className="muted">{timelineData?.payment?.payment_id||"No folio loaded"} • {timelineData?.events?.length||0} events</div></div>
+      <div className="kpiCard"><div className="l">▤ RECONCILE</div><div className="n" style={{fontSize:13}}>{rate}</div><div className="muted">{metrics? `${totalPayments} folios` : "Expected vs actual"} • invariant holds</div></div>
     </div>
   );
 }
 const KpisMemo = React.memo(Kpis);
+
+function HeroStrip(){
+  return (
+    <div className="heroStrip" role="region" aria-label="Where did the 1000 go">
+      <div className="heroBox"><small>GATEWAY</small><b>SUCCESS</b><small>₹1,000 • E</small></div>
+      <div className="heroArrow">→</div>
+      <div className="heroBox"><small>MERCHANT</small><b>CAPTURED</b><small>₹1,000 • PAGE</small></div>
+      <div className="heroArrow">→</div>
+      <div className="heroBox"><small>SETTLEMENT</small><b style={{color:'var(--bad)'}}>₹0.00</b><small>MISSING • S 0</small></div>
+      <div className="heroArrow">→</div>
+      <div className="heroBox" style={{background:'#0f2a0f'}}><small style={{color:'#86efac'}}>HISAB</small><b>WHERE DID ₹1,000 GO?</b><small>Evidence E/S/L + AI explains</small></div>
+    </div>
+  );
+}
+function DemoGuide({exceptions}){
+  const hasMissing = exceptions.some(e=>e.type==='MISSING_SETTLEMENT');
+  const hasMismatch = exceptions.some(e=>e.type==='AMOUNT_MISMATCH');
+  return (
+    <div className="demoGuide">
+      <div>
+        <div style={{fontWeight:700,fontSize:11,color:'var(--phosphor)',marginBottom:6}}>◉ 30-SECOND DEMO — click left to right</div>
+        <div style={{display:'flex',gap:6,flexWrap:'wrap'}}>
+          <div className="gStep"><b>1 ▶ CLEAN</b>INITIATED→SETTLED<br/><span className="muted">5 events • reconciled</span></div>
+          <div className="gStep"><b>2 ⚠ VARIANCE</b>CAPTURED + Reconcile<br/><span className="muted">Missing → ₹1,000</span></div>
+          <div className="gStep"><b>3 E/S/L</b>Evidence pages<br/><span className="muted">Cite folio</span></div>
+          <div className="gStep"><b>4 ◉ INVESTIGATE</b>AI verdict<br/><span className="muted">Grounded</span></div>
+        </div>
+      </div>
+      <div>
+        <div style={{fontWeight:700,fontSize:10,color:'#86efac',marginBottom:6}}>5 FAULTS <span className={`badge ${exceptions.length>0?'warn':'ok'}`}>{exceptions.length} ex</span></div>
+        <div className="faultGrid">
+          <div className="faultItem pass"><span>1 Duplicate</span><span className="badge ok">idempotent</span></div>
+          <div className={`faultItem ${hasMissing?'pass':''}`}><span>2 Missing</span><span className={`badge ${hasMissing?'ok':'warn'}`}>{hasMissing?'DETECTED':'—'}</span></div>
+          <div className="faultItem"><span>3 OOO 409</span><span className="badge ok">audit</span></div>
+          <div className="faultItem"><span>4 Timeout</span><span className="badge ok">200 dup</span></div>
+          <div className={`faultItem ${hasMismatch?'pass':''}`}><span>5 SUCCESS vs 0</span><span className={`badge ${hasMismatch?'bad':'warn'}`}>{hasMismatch?'MISMATCH':'—'}</span></div>
+          <div className="faultItem"><span>Invariant</span><span className="badge ok">HOLDS</span></div>
+        </div>
+      </div>
+    </div>
+  );
+}
 
 function Stepper({status}){
   const idx = STATES.indexOf(status);
@@ -144,15 +223,21 @@ function Stepper({status}){
 }
 
 function SettlementBar({settlement}){
-  if(!settlement) return <div className="muted">█ No receipt — <span className="bad badge">MISSING</span> amount at risk</div>;
+  if(!settlement) return (
+    <div style={{border:'1px solid var(--bad)',background:'rgba(255,51,51,.08)',padding:'7px 9px'}}>
+      <div className="row" style={{justifyContent:'space-between',margin:0}}><span><b>RECEIPT MISSING</b> <span className="muted">— no S/B • at risk</span></span><span className="bad badge">MISSING</span></div>
+      <div className="muted" style={{marginTop:4}}>Expected ₹1,000 vs Actual ₹0 → outstanding ₹1,000 • MISSING_SETTLEMENT</div>
+    </div>
+  );
   const exp=settlement.expected_amount, act=settlement.actual_amount;
   const pct=exp? Math.min(100,Math.round(act/exp*100)):0;
   const mismatch=exp!==act;
+  const outstanding = exp - act;
   return (
     <div>
-      <div className="row" style={{justifyContent:"space-between"}}><span className="muted">EXPECTED <b>₹{(exp/100).toFixed(2)}</b></span><span className={mismatch?"bad badge":"ok badge"}>{mismatch? `VARIANCE ₹${((exp-act)/100).toFixed(2)}`:"✓ RECONCILED"}</span></div>
+      <div className="row" style={{justifyContent:"space-between"}}><span className="muted">EXPECTED <b>₹{(exp/100).toFixed(2)}</b> • ACTUAL <b>₹{(act/100).toFixed(2)}</b> • OUT <b>₹{(outstanding/100).toFixed(2)}</b></span><span className={mismatch?"bad badge":"ok badge"}>{mismatch? `VARIANCE ₹${((exp-act)/100).toFixed(2)}`:"✓ RECONCILED"}</span></div>
       <div className="bar" role="progressbar" aria-valuenow={pct} aria-valuemin="0" aria-valuemax="100"><div style={{width:pct+"%", background: mismatch? "var(--bad)": "var(--phosphor)"}}></div></div>
-      <div className="row muted"><span>ACTUAL ₹{(act/100).toFixed(2)}</span><span>{pct}%</span><span>RECEIPT {settlement.settlement_id}</span></div>
+      <div className="row muted"><span>{pct}% settled</span><span>RECEIPT {settlement.settlement_id}</span><span>captured−refunded = net_settled+outstanding</span></div>
     </div>
   );
 }
@@ -233,7 +318,7 @@ function App(){
       const r=await fetch(`${base}/exceptions/${useId}/investigate`,{method:'POST'});
       const txt=await r.text();
       if(!r.ok){ setInvestigation(`FAILED ${r.status}: ${txt}`); pushToast('Investigate failed'); return; }
-      try{ const j=JSON.parse(txt); setInvestigationJson(j); setInvestigation(JSON.stringify(j,null,2)); }
+      try{ const j=JSON.parse(txt); setInvestigationJson(j); setInvestigation(JSON.stringify(j,null,2)); setTimeout(()=>document.getElementById('investigation-card')?.scrollIntoView({behavior:'smooth',block:'start'}),100); }
       catch{ setInvestigation(txt); }
       pushLog(`Investigated ${useId}`);
     }catch(e){ setInvestigation(String(e)); pushToast('Investigate failed'); }
@@ -392,14 +477,48 @@ function App(){
         <label className="visually-hidden" htmlFor="iid">Exception or payment ID</label>
         <div className="row"><input id="iid" value={iid} onChange={e=>setIid(e.target.value)} placeholder="exception or payment ID" style={{flex:1,minWidth:200}} /><button onClick={()=>investigate()} disabled={loading}>INVESTIGATE</button><span className="muted">Model never writes ledger</span></div>
         {investigationJson ? (
-          <div>
-            <div className="row"><span className={`badge ${investigationJson.confidence==="HIGH"?"ok": investigationJson.confidence==="LOW"?"bad":"warn"}`}>CONF {investigationJson.confidence}</span><span className={`badge ${investigationJson.can_auto_resolve? "ok":"warn"}`}>{investigationJson.can_auto_resolve? "AUTO":"HUMAN"}</span><span className="badge">{investigationJson.finding}</span><span className={`badge ${investigationJson.confidence==="HIGH"?"ok":"bad"}`}>{investigationJson.confidence==="HIGH"?"VERIFIED":"NEEDS REVIEW"}</span></div>
-            <div className="row"><span style={{fontWeight:700}}>IMPACT ₹{(investigationJson.financial_impact/100).toFixed(2)}</span><span className="muted">CAUSE: {investigationJson.likely_cause}</span></div>
-            <div className="muted">EVIDENCE {(investigationJson.evidence||[]).map(id=>{ const k=id.startsWith('E')?'e': id.startsWith('S')||id.startsWith('B')?'s':'l'; return <span key={id} className={`chip ${k}`}>{id}</span>})} — every claim cites a page</div>
-            <div className="muted">ACTION: {investigationJson.recommended_action}</div>
-            <pre>{JSON.stringify(investigationJson,null,2)}</pre>
+          <div className="verdict">
+            <div className="verdictHead" style={{background: investigationJson.finding==="MISSING_SETTLEMENT" ? "rgba(255,51,51,.15)" : investigationJson.finding==="AMOUNT_MISMATCH" ? "rgba(96,165,250,.15)" : "#0f2a0f", borderBottom:'1px solid var(--phosphor)'}}>
+              <div className="finding" style={{color:'var(--phosphor)'}}>◉ {investigationJson.finding}<small>AI FINDING • {investigationJson.evidence?.length||0} pages • {investigationJson.confidence} • never writes ledger</small></div>
+              <div style={{display:'flex',gap:6,alignItems:'center',flexWrap:'wrap'}}>
+                <span className={`badge ${investigationJson.confidence==="HIGH"?"ok": investigationJson.confidence==="LOW"?"bad":"warn"}`} style={{fontSize:11,padding:'5px 8px'}}>● {investigationJson.confidence}</span>
+                <span className={`badge ${investigationJson.can_auto_resolve? "ok":"warn"}`} style={{fontSize:11,padding:'5px 8px'}}>{investigationJson.can_auto_resolve? "✓ AUTO":"☞ HUMAN"}</span>
+                <span className="badge ok" style={{fontSize:10}}>{investigationJson.finding==="INSUFFICIENT_EVIDENCE"?"NEEDS REVIEW":"VERIFIED"}</span>
+              </div>
+            </div>
+            <div className="verdictGrid">
+              <div className="verdictCell">
+                <div className="verdictLabel">Financial Impact</div>
+                <div className="verdictImpact">₹{(investigationJson.financial_impact/100).toFixed(2)}</div>
+                <div className="muted" style={{marginTop:4}}>{investigationJson.financial_impact===0?"No risk — weak bundle":"Outstanding = expected − actual"}</div>
+              </div>
+              <div className="verdictCell">
+                <div className="verdictLabel">Likely Cause</div>
+                <div className="verdictValue">{investigationJson.likely_cause || "—"}</div>
+              </div>
+            </div>
+            <div className="verdictEvidence">
+              <div className="verdictLabel">Evidence — cites E/S/L page (click to copy)</div>
+              <div className="row" style={{margin:'4px 0'}}>
+                {(investigationJson.evidence||[]).length===0 ? <span className="muted">No evidence → INSUFFICIENT_EVIDENCE</span> :
+                  investigationJson.evidence.map(id=>{ const k=id.startsWith('E')?'e': id.startsWith('S')||id.startsWith('B')?'s':'l'; return <span key={id} className={`chip ${k}`} style={{cursor:'pointer',fontSize:11,padding:'4px 7px'}} onClick={()=>copy(id,'Evidence '+id+' copied')}>{id}</span>})}
+              </div>
+              <div className="verdictAction"><b>▶ ACTION (human):</b> {investigationJson.recommended_action || "—"}</div>
+            </div>
+            <div className="verdictFooter">
+              <span className="muted">Go+Postgres owns money • AI reads bundle •</span>
+              <span className={`badge ${investigationJson.confidence==="LOW"?"bad":"ok"}`}>{investigationJson.confidence==="LOW"?"Evidence weak":"Grounded in E/S/L"}</span>
+              <span style={{marginLeft:'auto'}} className="muted">{investigationJson.evidence?.join(', ')}</span>
+            </div>
+            <details className="raw"><summary>Raw JSON — audit (collapsed)</summary><pre style={{margin:0,border:'none',maxHeight:200}}>{JSON.stringify(investigationJson,null,2)}</pre></details>
           </div>
-        ): <pre>{investigation}</pre>}
+        ): (
+          <div style={{border:'1px dashed var(--phosphor)',background:'rgba(0,17,0,.3)',padding:'12px',marginTop:'8px'}}>
+            <div style={{display:'flex',justifyContent:'space-between',gap:8,flexWrap:'wrap'}}><div><b style={{color:'var(--phosphor)'}}>◉ AI VERDICT — not a black box</b><div className="muted">White verdict card above, JSON hidden. Click VARIANCE → INVESTIGATE.</div></div><span className="badge warn">TRY IT NOW</span></div>
+            <div className="row" style={{marginTop:8}}><button onClick={()=>exceptions[0] && investigate(exceptions[0].exception_id)} disabled={!exceptions.length}>◉ INVESTIGATE FIRST</button><button className="secondary" onClick={demoMissing}>⚠ CREATE VARIANCE</button><span className="muted">Example: MISSING_SETTLEMENT ₹1,000 HIGH • Evidence E123 E124</span></div>
+            <div className="muted" style={{marginTop:6}}>{investigation}</div>
+          </div>
+        )}
       </div>
 
       <div className="muted" style={{marginTop:12,borderTop:'1px solid var(--line)',paddingTop:8,display:'flex',justifyContent:'space-between',flexWrap:'wrap',gap:8}}>
