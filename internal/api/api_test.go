@@ -118,13 +118,29 @@ func TestHealthAndUI(t *testing.T) {
 	srv := New(&ai.MockInvestigator{}, &store.Store{})
 	ts := httptest.NewServer(srv.Routes())
 	defer ts.Close()
-	resp, _ := http.Get(ts.URL + "/health")
-	if resp.StatusCode != 200 {
-		t.Fatalf("health 200 got %d", resp.StatusCode)
+
+	// 1. Health check endpoint
+	resp, err := http.Get(ts.URL + "/health")
+	if err != nil || resp.StatusCode != 200 {
+		t.Fatalf("health check failed: %v, status: %d", err, resp.StatusCode)
 	}
-	resp2, _ := http.Get(ts.URL + "/")
-	if resp2.StatusCode != 200 {
-		t.Fatalf("index 200 got %d", resp2.StatusCode)
+
+	// 2. Main Dashboard UI (index.html)
+	resp2, err := http.Get(ts.URL + "/")
+	if err != nil || resp2.StatusCode != 200 {
+		t.Fatalf("main dashboard UI failed: %v, status: %d", err, resp2.StatusCode)
+	}
+
+	// 3. Alternative Brutalist view
+	resp3, err := http.Get(ts.URL + "/brutalist.html")
+	if err != nil || resp3.StatusCode != 200 {
+		t.Fatalf("brutalist UI view failed: %v, status: %d", err, resp3.StatusCode)
+	}
+
+	// 4. Retro CRT terminal view
+	resp4, err := http.Get(ts.URL + "/crt.html")
+	if err != nil || resp4.StatusCode != 200 {
+		t.Fatalf("crt UI view failed: %v, status: %d", err, resp4.StatusCode)
 	}
 }
 

@@ -82,12 +82,8 @@ func (s *Server) Routes() http.Handler {
 
 func (s *Server) handleFile(path string) func(http.ResponseWriter, *http.Request) {
 	return func(w http.ResponseWriter, r *http.Request) {
-		for _, p := range []string{path, "../../" + path, "./" + path, "/" + path, "/app/" + path} {
-			if _, err := http.Dir("/").Open("/" + path); err == nil {
-				http.ServeFile(w, r, "/"+path)
-				return
-			}
-			if _, err := http.Dir(".").Open(p); err == nil {
+		for _, p := range []string{path, "../../" + path, "../" + path, "./" + path, "/" + path, "/app/" + path} {
+			if _, err := os.Stat(p); err == nil {
 				http.ServeFile(w, r, p)
 				return
 			}
@@ -101,12 +97,8 @@ func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	for _, p := range []string{"web/index.html", "../../web/index.html", "./web/index.html", "/web/index.html", "/app/web/index.html"} {
-		if _, err := http.Dir("/").Open(p[1:]); err == nil {
-			http.ServeFile(w, r, p)
-			return
-		}
-		if _, err := http.Dir(".").Open(p); err == nil {
+	for _, p := range []string{"web/index.html", "../../web/index.html", "../web/index.html", "./web/index.html", "/web/index.html", "/app/web/index.html"} {
+		if _, err := os.Stat(p); err == nil {
 			http.ServeFile(w, r, p)
 			return
 		}

@@ -1,6 +1,7 @@
 # 🔍 HISAB — Payment State Controller
 ### Deterministic Financial Truth Layer + Grounded AI Investigation
 
+[![CI](https://github.com/maczeo11/hisab/actions/workflows/ci.yml/badge.svg)](https://github.com/maczeo11/hisab/actions)
 [![Go Version](https://img.shields.io/badge/Go-1.22%2B-00ADD8?style=flat&logo=go)](https://go.dev/)
 [![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16-336791?style=flat&logo=postgresql)](https://www.postgresql.org/)
 [![Track](https://img.shields.io/badge/Razorpay_Buildathon-Track_04_AI_Finance_Controller-blue)](https://razorpay.com/)
