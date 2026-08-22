@@ -307,4 +307,129 @@ $env:LLM_API_KEY="gsk_..."; go run ./cmd/server
 ```
 
 ---
+
+## 11. Complete Interview Answer Key & Technical Deep-Dive
+
+### Q1: What states can a payment be in?
+**Valid Lifecycle States:**
+1. `INITIATED` — Payment process started
+2. `AUTHORIZED` — Bank approved, funds reserved
+3. `CAPTURED` — Merchant captured the funds
+4. `SETTLEMENT_PENDING` — Waiting for bank settlement batch
+5. `SETTLED` — Money reached merchant's bank account (Terminal)
+6. `REFUNDED` — Money returned to customer (Terminal)
+7. `FAILED` — Payment failed at some stage (Terminal)
+
+```
+                    ┌─────────────┐
+                    │  INITIATED  │
+                    └──────┬──────┘
+                           │
+              ┌────────────┼────────────┐
+              ▼            ▼            ▼
+      ┌──────────────┐   ┌────────┐   ┌────────┐
+      │ AUTHORIZED   │   │ FAILED │   │(blocked)│
+      └──────┬───────┘   └────────┘   └────────┘
+             │
+    ┌────────┴────────┐
+    ▼                 ▼
+┌────────┐      ┌───────────┐
+│CAPTURED│      │  FAILED   │
+└───┬────┘      └───────────┘
+    │
+    ├──────────────┐
+    ▼              ▼
+┌──────────────┐  ┌─────────┐
+│SETTLEMENT_   │  │REFUNDED │
+│PENDING       │  └─────────┘
+└──────┬───────┘
+       ▼
+┌──────────────┐     ┌─────────┐
+│   SETTLED    │────▶│REFUNDED │
+└──────────────┘     └─────────┘
+```
+
+---
+
+### Q2: What happens if you try to refund a payment that's still INITIATED?
+- **Behavior:** The state machine rejects the request with HTTP `409 Conflict`.
+- **Mechanism:**
+  1. `POST /events` arrives with `{"event_type": "REFUNDED", "payment_id": "PAY-xxx"}`.
+  2. State machine checks current state: `INITIATED`.
+  3. Allowed transitions from `INITIATED` are only `[AUTHORIZED, FAILED]`.
+  4. Returns `409 Conflict` and writes an immutable row to `audit_log` with `action="invalid_transition"`.
+  5. Payment status remains unchanged, and no ledger entries are created.
+
+---
+
+### Q3: What is the double-entry equation that must always balance?
+$$\text{captured} - \text{refunded} = \text{net\_settled} + \text{outstanding}$$
+- **Plain English:** Captured revenue minus refunds must strictly equal settled funds plus outstanding receivables.
+- **Ledger Invariant:**
+$$\sum \text{Debit} = \sum \text{Credit}$$
+
+---
+
+### Q4: What are the 4 guardrail layers?
+```
+┌─────────────────────────────────────────────────────────────┐
+│  LLM RESPONSE enters here ↓                                │
+│                                                             │
+│  ╔═════════════════════════════════════════════════════╗   │
+│  ║ GUARDRAIL 1: EVIDENCE GROUNDING VALIDATOR            ║   │
+│  ║ Check: Every cited ID must exist in DB bundle       ║   │
+│  ║ (E-* event IDs, S-* settlement IDs, L-* ledger IDs) ║   │
+│  ║ FAIL if: AI cites "PAY-1001" or hallucinated ID     ║   │
+│  ╚══════════════════════╤═════════════════════════════╝   │
+│                          │ PASS                          │
+│  ╔══════════════════════╧═════════════════════════════╗   │
+│  ║ GUARDRAIL 2: NUMERIC & BOUNDS VALIDATION           ║   │
+│  ║ Check: financial_impact >= 0 & <= 2 * payment.Amount║   │
+│  ╚══════════════════════╤═════════════════════════════╝   │
+│                          │ PASS                          │
+│  ╔══════════════════════╧═════════════════════════════╗   │
+│  ║ GUARDRAIL 3: CONFIDENCE WHITELIST                 ║   │
+│  ║ Check: response.Confidence ∈ {HIGH, MEDIUM, LOW}    ║   │
+│  ╚══════════════════════╤═════════════════════════════╝   │
+│                          │ PASS                          │
+│  ╔══════════════════════╧═════════════════════════════╗   │
+│  ║ GUARDRAIL 4: AUTO-RESOLVE SAFETY                  ║   │
+│  ║ Check: can_auto_resolve only when HIGH confidence   ║   │
+│  ║ BLOCKED: AI can NEVER execute state mutations       ║   │
+│  ╚═════════════════════════════════════════════════════╝   │
+│                          │ ALL PASSED                   │
+│                          ▼                              │
+│               Return grounded finding                   │
+│                                                             │
+│  ANY FAILURE → Fallback to MockInvestigator (deterministic)│
+└─────────────────────────────────────────────────────────────┘
+```
+
+---
+
+### Q5: When does MockInvestigator get used instead of real LLM?
+| Scenario | Uses MockInvestigator? | Reason |
+|---|---|---|
+| No API key provided | ✅ YES | `LLM_API_KEY` is empty |
+| `LLM_PROVIDER=mock` | ✅ YES | Explicitly configured |
+| LLM timeout / network fail | ✅ YES | Request exceeds timeout |
+| JSON parse / schema error | ✅ YES | LLM returned malformed JSON |
+| Rate limit hit | ✅ YES | Token-bucket limit (5 req/min) exceeded |
+| Guardrail failure | ✅ YES | Any of 4 layers failed (e.g. phantom ID cited) |
+
+---
+
+### Q6: Walkthrough of `POST /events` receiving a `CAPTURED` webhook
+1. **Validation:** Checks required fields, timestamp validity, and positive amount.
+2. **Idempotency Check:** Computes SHA256 payload hash and checks `(event_id, payload_hash)`. If duplicate, returns `200 duplicate_ignored` with no state mutation.
+3. **Fetch State & Lock:** Loads current payment state with `SELECT ... FOR UPDATE`.
+4. **Transition Validation:** Ensures `AUTHORIZED` → `CAPTURED` is valid.
+5. **Database Transaction:**
+   - Updates `payments` status to `CAPTURED`.
+   - Inserts row into `payment_events`.
+   - Creates double-entry ledger rows: `DR Cash / CR Revenue`.
+   - Writes immutable audit entry into `audit_log`.
+
+---
 *End of Context Document. Feed this to any AI agent to immediately begin development, refactoring, or feature additions.*
+

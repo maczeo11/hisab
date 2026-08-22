@@ -152,9 +152,13 @@
 
 | Tough Judge Question | Your Razor-Sharp Answer |
 |---|---|
+| **"What states can a payment be in?"** | *"7 states: `INITIATED`, `AUTHORIZED`, `CAPTURED`, `SETTLEMENT_PENDING`, `SETTLED`, `REFUNDED`, `FAILED`. Terminal states are `SETTLED`, `REFUNDED`, and `FAILED`."* |
+| **"What happens if you try to refund a payment that's still INITIATED?"** | *"The state machine rejects it with HTTP `409 Conflict` and writes an `invalid_transition` audit row. Payment status remains unchanged and no ledger entries are created—preventing refunding uncaptured money."* |
+| **"What is your double-entry mathematical invariant?"** | *"$\text{captured} - \text{refunded} = \text{net\_settled} + \text{outstanding}$ and $\sum \text{Debit} = \sum \text{Credit}$. If this invariant breaks, our automated test suite fails."* |
+| **"How do the 4 guardrail layers work?"** | *"Layer 1: Primary key grounding (`E-*`, `S-*`, `L-*`). Layer 2: Numeric bounds & impact check. Layer 3: Confidence enum whitelist. Layer 4: Auto-resolve restricted to safe duplicate/missing cases. Any violation drops into deterministic fallback."* |
 | **"Why not just let the AI automatically resolve and refund the money?"** | *"Because LLMs are probabilistic, but money is deterministic. AI in finance must be an investigator, not a state-mutator. Hisab uses AI to find the evidence and recommend action, while state mutation requires human approval or strict deterministic rules."* |
-| **"What happens if Groq or DeepSeek has an outage during month-end close?"** | *"Hisab has a zero-downtime deterministic fallback. If the LLM API fails or times out, `fallback()` instantly invokes our rule-based `MockInvestigator`, ensuring reconciliation continues uninterrupted with 100% grounded evidence."* |
-| **"How do you prevent webhooks from causing double-credits under high concurrency?"** | *"We enforce idempotency at two layers: an in-memory deduplication check and a PostgreSQL unique constraint on `event_id` and SHA256 `payload_hash` within serializable transactions."* |
+| **"When does MockInvestigator get triggered?"** | *"When API keys are missing, on LLM timeout (>5s), JSON parse errors, rate limit exceeded (>5 req/min), or guardrail grounding failures."* |
+| **"How do you prevent double-credits on duplicate webhooks?"** | *"Dual-layer idempotency: in-memory lookup + PostgreSQL unique constraint on `(event_id, payload_hash)`. Duplicate webhooks return `200 duplicate_ignored` with zero ledger mutation."* |
 | **"Why not use LangChain or an agent framework?"** | *"Frameworks add unnecessary latency, opaque abstractions, and dependency bloat. We wrote clean, idiomatic Go with standard libraries and `pgx/v5`. The entire binary builds in 37MB with sub-50MB RAM usage."* |
 
 ---
@@ -165,8 +169,10 @@
 - [ ] Open terminal in full screen with large font size (`Ctrl + +`).
 - [ ] Open browser in full screen (`F11` or clean window with no bookmarks bar).
 - [ ] Microphone check: Clear audio, no background hum.
-- [ ] Practice the 3 clicks in Minute 3:
+- [ ] Practice the 4 clicks in Minute 3:
   1. Click `⚡ ₹14.5L GAP (MISSING)`
   2. Click `🔍 INVESTIGATE`
-  3. Click `⧉ DUPLICATE`
+  3. Toggle `👔 BUSINESS MODE (ELI5)`
+  4. Click `⧉ DUPLICATE`
 - [ ] Set a 5-minute timer on your phone while recording to keep exact pace.
+
