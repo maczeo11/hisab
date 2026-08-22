@@ -55,6 +55,8 @@ services:
       BUS: ${BUS:-}
       BUS_BROKERS: ${BUS_BROKERS:-redpanda:9092}
       BUS_TOPIC: ${BUS_TOPIC:-payments}
+    volumes:
+      - ./web:/web:ro
     ports:
       - "8080:8080"
 

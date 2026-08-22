@@ -18,7 +18,9 @@
 
 ## 🖥️ Live Demo
 
-> **Screenshot/GIF coming soon** — Brutalist dashboard running ₹14.5L missing settlement investigation in real time.
+![Hisab Live Demo](screenshots/demo.gif)
+
+> **Brutalist dashboard in action:** Real-time investigation of a ₹14.5L missing settlement discrepancy with evidence citations and double-entry ledger audit.
 
 | Scenario | What Happens | Time |
 |----------|-------------|:----:|
