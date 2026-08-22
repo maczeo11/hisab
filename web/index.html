@@ -107,6 +107,12 @@
   .emptyVerdictGrid{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:10px}
   @media(max-width:700px){.emptyVerdictGrid{grid-template-columns:1fr}}
   .examplePill{font-size:10px;border:1.5px solid var(--ink);padding:2px 6px;background:#fff;font-weight:800}
+  .scannerBox{border:2.5px solid var(--accent);background:#fff0f0;padding:12px 14px;margin:12px 0;position:relative;overflow:hidden}
+  .scannerBar{position:absolute;top:0;left:0;right:0;height:4px;background:var(--accent);animation:scanAnimation 1.4s infinite ease-in-out;box-shadow:0 0 10px var(--accent)}
+  @keyframes scanAnimation{0%{top:0%} 50%{top:95%} 100%{top:0%}}
+  .scannerRadar{display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:11px;font-weight:800}
+  .radarDot{display:inline-block;width:10px;height:10px;background:var(--accent);border-radius:50%;animation:radarBlink 0.8s infinite alternate}
+  @keyframes radarBlink{from{opacity:0.2;transform:scale(0.8)} to{opacity:1;transform:scale(1.2)}}
 </style>
 </head>
 <body>
@@ -334,28 +340,42 @@ function App(){
   },[iid,pid]);
 
   const demoNormal=useCallback(async()=>{
-    const pay='PAY-N'+Math.floor(Math.random()*9000+1000);
+    const pay='PAY-ENT-'+Math.floor(Math.random()*9000+1000);
     setPid(pay); setBusyDemo('normal');
     for(const s of [
-      {event_id:rid(), payment_id:pay, source:'GATEWAY', event_type:'INITIATED', amount:100000, event_time:nowISO()},
-      {event_id:rid(), payment_id:pay, source:'GATEWAY', event_type:'AUTHORIZED', amount:100000, event_time:nowISO()},
-      {event_id:rid(), payment_id:pay, source:'GATEWAY', event_type:'CAPTURED', amount:100000, event_time:nowISO()},
-      {event_id:rid(), payment_id:pay, source:'SETTLEMENT', event_type:'SETTLEMENT_PENDING', amount:100000, event_time:nowISO()},
-      {event_id:rid(), payment_id:pay, source:'SETTLEMENT', event_type:'SETTLED', amount:100000, event_time:nowISO()},
+      {event_id:rid(), payment_id:pay, source:'GATEWAY', event_type:'INITIATED', amount:25000000, event_time:nowISO()},
+      {event_id:rid(), payment_id:pay, source:'GATEWAY', event_type:'AUTHORIZED', amount:25000000, event_time:nowISO()},
+      {event_id:rid(), payment_id:pay, source:'GATEWAY', event_type:'CAPTURED', amount:25000000, event_time:nowISO()},
+      {event_id:rid(), payment_id:pay, source:'SETTLEMENT', event_type:'SETTLEMENT_PENDING', amount:25000000, event_time:nowISO()},
+      {event_id:rid(), payment_id:pay, source:'SETTLEMENT', event_type:'SETTLED', amount:25000000, event_time:nowISO()},
     ]){ const r=await postEvent(s); if(!r.ok) pushToast(`Event ${s.event_type} failed ${r.status}`); }
-    await loadTimeline(pay); await loadExceptions(); await fetchMetrics(); setBusyDemo(null); pushToast(`Clean folio ${pay} — reconciled ✓`);
+    await loadTimeline(pay); await loadExceptions(); await fetchMetrics(); setBusyDemo(null); pushToast(`Clean folio ${pay} — ₹2,50,000.00 reconciled ✓`);
   },[loadTimeline,loadExceptions,fetchMetrics]);
 
   const demoMissing=useCallback(async()=>{
-    const pay='PAY-M'+Math.floor(Math.random()*9000+1000);
+    const pay='PAY-ENT-'+Math.floor(Math.random()*9000+1000);
     setPid(pay); setBusyDemo('missing');
     for(const b of [
-      {event_id:rid(), payment_id:pay, source:'GATEWAY', event_type:'INITIATED', amount:100000, event_time:nowISO()},
-      {event_id:rid(), payment_id:pay, source:'GATEWAY', event_type:'AUTHORIZED', amount:100000, event_time:nowISO()},
-      {event_id:rid(), payment_id:pay, source:'GATEWAY', event_type:'CAPTURED', amount:100000, event_time:nowISO()},
+      {event_id:rid(), payment_id:pay, source:'GATEWAY', event_type:'INITIATED', amount:145000000, event_time:nowISO()},
+      {event_id:rid(), payment_id:pay, source:'GATEWAY', event_type:'AUTHORIZED', amount:145000000, event_time:nowISO()},
+      {event_id:rid(), payment_id:pay, source:'GATEWAY', event_type:'CAPTURED', amount:145000000, event_time:nowISO()},
     ]){ await postEvent(b); }
     try{ await fetch(`${base}/reconcile/${pay}`,{method:'POST'});}catch{}
-    await loadTimeline(pay); await loadExceptions(); await fetchMetrics(); setBusyDemo(null); pushToast(`Variance folio ${pay} — MISSING_SETTLEMENT ₹1,000`);
+    await loadTimeline(pay); await loadExceptions(); await fetchMetrics(); setBusyDemo(null); pushToast(`Enterprise Variance ${pay} — MISSING_SETTLEMENT ₹14,50,000.00!`);
+  },[loadTimeline,loadExceptions,fetchMetrics]);
+
+  const demoBatchMismatch=useCallback(async()=>{
+    const pay='PAY-BATCH-'+Math.floor(Math.random()*9000+1000);
+    setPid(pay); setBusyDemo('mismatch');
+    for(const b of [
+      {event_id:rid(), payment_id:pay, source:'GATEWAY', event_type:'INITIATED', amount:52500000, event_time:nowISO()},
+      {event_id:rid(), payment_id:pay, source:'GATEWAY', event_type:'AUTHORIZED', amount:52500000, event_time:nowISO()},
+      {event_id:rid(), payment_id:pay, source:'GATEWAY', event_type:'CAPTURED', amount:52500000, event_time:nowISO()},
+      {event_id:rid(), payment_id:pay, source:'SETTLEMENT', event_type:'SETTLEMENT_PENDING', amount:52500000, event_time:nowISO()},
+      {event_id:rid(), payment_id:pay, source:'SETTLEMENT', event_type:'SETTLED', amount:0, event_time:nowISO()},
+    ]){ await postEvent(b); }
+    try{ await fetch(`${base}/reconcile/${pay}`,{method:'POST'});}catch{}
+    await loadTimeline(pay); await loadExceptions(); await fetchMetrics(); setBusyDemo(null); pushToast(`Batch Variance ${pay} — AMOUNT_MISMATCH ₹5,25,000.00!`);
   },[loadTimeline,loadExceptions,fetchMetrics]);
 
   const demoDuplicate=useCallback(async()=>{
@@ -363,10 +383,10 @@ function App(){
     if(!/^PAY-/.test(pay)){ pushToast('Enter PAY- id'); return; }
     setPid(pay); setBusyDemo('duplicate');
     if(!exceptions.some(e=>e.payment_id===pay) && !timelineData){
-      await postEvent({event_id:rid(), payment_id:pay, source:'GATEWAY', event_type:'INITIATED', amount:100000, event_time:nowISO()});
-      await postEvent({event_id:rid(), payment_id:pay, source:'GATEWAY', event_type:'AUTHORIZED', amount:100000, event_time:nowISO()});
+      await postEvent({event_id:rid(), payment_id:pay, source:'GATEWAY', event_type:'INITIATED', amount:10000000, event_time:nowISO()});
+      await postEvent({event_id:rid(), payment_id:pay, source:'GATEWAY', event_type:'AUTHORIZED', amount:10000000, event_time:nowISO()});
     }
-    const eid=rid(); const body={event_id:eid, payment_id:pay, source:'GATEWAY', event_type:'CAPTURED', amount:100000, event_time:nowISO()};
+    const eid=rid(); const body={event_id:eid, payment_id:pay, source:'GATEWAY', event_type:'CAPTURED', amount:10000000, event_time:nowISO()};
     const a=await postEvent(body); const b=await postEvent(body);
     setTimelineRaw(`> idempotency — same event_id twice (payload_hash + event_id UNIQUE)\n> first  ${a.status} ${a.text}\n> second ${b.status} ${b.text}\n\nSecond → 200 duplicate_ignored — state+amount unchanged. Postgres prevents double-apply.`);
     setTimelineData(null); await loadTimeline(pay); await loadExceptions(); await fetchMetrics(); setBusyDemo(null);
@@ -375,8 +395,8 @@ function App(){
   const demoOOO=useCallback(async()=>{
     const pay='PAY-O'+Math.floor(Math.random()*9000+1000);
     setPid(pay); setBusyDemo('ooo');
-    await postEvent({event_id:rid(), payment_id:pay, source:'GATEWAY', event_type:'INITIATED', amount:100000, event_time:nowISO()});
-    const r=await postEvent({event_id:rid(), payment_id:pay, source:'GATEWAY', event_type:'REFUNDED', amount:50000, event_time:nowISO()});
+    await postEvent({event_id:rid(), payment_id:pay, source:'GATEWAY', event_type:'INITIATED', amount:10000000, event_time:nowISO()});
+    const r=await postEvent({event_id:rid(), payment_id:pay, source:'GATEWAY', event_type:'REFUNDED', amount:5000000, event_time:nowISO()});
     setTimelineRaw(`> out-of-order: REFUNDED before CAPTURED (expected 409 invalid_transition)\n> ${r.status} ${r.text}\n\nState machine rejects — CanTransition(INITIATED→REFUNDED)=false — writes audit seal before→after.`);
     setTimelineData(null); await loadTimeline(pay); await loadExceptions(); await fetchMetrics(); setBusyDemo(null);
   },[loadTimeline,loadExceptions,fetchMetrics]);
@@ -385,11 +405,13 @@ function App(){
     setBusyDemo('all');
     await demoMissing();
     await new Promise(r=>setTimeout(r,500));
+    await demoBatchMismatch();
+    await new Promise(r=>setTimeout(r,500));
     await demoDuplicate();
     await new Promise(r=>setTimeout(r,500));
     await demoOOO();
     await loadExceptions(); await fetchMetrics(); setBusyDemo(null);
-  },[demoMissing,demoDuplicate,demoOOO,loadExceptions,fetchMetrics]);
+  },[demoMissing,demoBatchMismatch,demoDuplicate,demoOOO,loadExceptions,fetchMetrics]);
 
   return (
     <div>
@@ -401,7 +423,7 @@ function App(){
           <div>
             <div className="brand">RECONCILE <span style={{background:'var(--accent)',color:'#fff',padding:'1px 6px'}}>BRUTALIST</span> <span style={{fontSize:11,border:'2px solid var(--ink)',padding:'2px 6px',background:'#fff',marginLeft:6}}>Go + Postgres</span></div>
             <div style={{fontSize:11,color:'var(--muted)',letterSpacing:'.06em',fontWeight:800}}>BOUND LEDGER — PAYMENT STATE CONTROLLER • Track 04 • Deterministic owns money, AI only explains</div>
-            <div style={{fontSize:10,color:'var(--muted)'}}>State machine • Idempotency (event_id + payload_hash) • Audit seals • E/S/L evidence • 5 faults</div>
+            <div style={{fontSize:10,color:'var(--muted)'}}>AI Engines: Groq LLaMA 3.3 • DeepSeek V3 • OpenAI 4o-mini • Fallback Engine Active</div>
           </div>
           <div className="row"><span className="pill">TRACK 04</span><span className={`badge ${health==='ok'?'ok':'warn'}`}>● {health}</span><span className="badge">INVARIANT HOLDS</span></div>
         </div>
@@ -411,13 +433,27 @@ function App(){
       <KpisMemo exceptions={exceptions} timelineData={timelineData} metrics={metrics} />
       <DemoGuide exceptions={exceptions} metrics={metrics} />
 
+      {(isInvestigating || loading) && (
+        <div className="scannerBox" role="status">
+          <div className="scannerBar"></div>
+          <div className="scannerRadar">
+            <span><span className="radarDot"></span> <b>RECONCILER FORENSIC RADAR ACTIVE</b> — Scanning Folio & Ledgers…</span>
+            <span className="badge bad">VERIFYING INVARIANT (DR = CR)</span>
+          </div>
+          <div className="muted" style={{marginTop:4,fontSize:11}}>
+            Cross-verifying Gateway Events ↔ Merchant ERP ↔ Bank Settlement Receipts ↔ PostgreSQL Bound Ledger
+          </div>
+        </div>
+      )}
+
       <div className="row">
-        <button className="big" onClick={demoNormal} disabled={loading}>{busyDemo==='normal'?"… CLEAN…":"▶ CLEAN FOLIO"}</button>
-        <button className="secondary" onClick={demoMissing} disabled={loading}>{busyDemo==='missing'?"… VARIANCE…":"⚠ VARIANCE"}</button>
+        <button className="big" onClick={demoMissing} disabled={loading}>{busyDemo==='missing'?"… SCANNING…":"⚡ ₹14.5L GAP (MISSING)"}</button>
+        <button className="secondary" onClick={demoBatchMismatch} disabled={loading}>{busyDemo==='mismatch'?"… SCANNING…":"⚡ ₹5.25L VARIANCE"}</button>
+        <button className="secondary" onClick={demoNormal} disabled={loading}>▶ CLEAN ₹2.5L</button>
         <button className="secondary" onClick={demoDuplicate} disabled={loading}>⧉ DUPLICATE</button>
         <button className="secondary" onClick={demoOOO} disabled={loading}>↯ OUT-OF-ORDER</button>
-        <button className="ghost" onClick={runAll} disabled={loading}>RUN ALL 5</button>
-        <span className="muted">Each writes Postgres + audit • No mocks in demo</span>
+        <button className="ghost" onClick={runAll} disabled={loading}>RUN ALL SCENARIOS</button>
+        <span className="muted">Writes live Postgres + double-entry ledger</span>
       </div>
 
       <div className="grid">

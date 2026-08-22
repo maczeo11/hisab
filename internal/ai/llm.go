@@ -105,10 +105,12 @@ func NewLLMFromEnv() (*LLMInvestigator, bool) {
 		return nil, false
 	}
 
-	// Auto-detect Groq keys starting with "gsk_"
+	// Auto-detect Groq keys starting with "gsk_" or DeepSeek
 	if provider == "" {
 		if strings.HasPrefix(key, "gsk_") {
 			provider = "groq"
+		} else if strings.Contains(os.Getenv("LLM_BASE_URL"), "deepseek") {
+			provider = "deepseek"
 		} else {
 			provider = "openai"
 		}
@@ -118,6 +120,8 @@ func NewLLMFromEnv() (*LLMInvestigator, bool) {
 	if base == "" {
 		if provider == "groq" {
 			base = "https://api.groq.com/openai/v1"
+		} else if provider == "deepseek" {
+			base = "https://api.deepseek.com"
 		} else {
 			base = "https://api.openai.com/v1"
 		}
@@ -126,6 +130,8 @@ func NewLLMFromEnv() (*LLMInvestigator, bool) {
 	if model == "" {
 		if provider == "groq" {
 			model = "llama-3.3-70b-versatile"
+		} else if provider == "deepseek" {
+			model = "deepseek-chat"
 		} else {
 			model = "gpt-4o-mini"
 		}

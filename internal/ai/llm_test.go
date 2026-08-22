@@ -98,6 +98,24 @@ func TestNewInvestigatorFromEnv_GroqDetection(t *testing.T) {
 	}
 }
 
+func TestNewInvestigatorFromEnv_DeepSeekDetection(t *testing.T) {
+	t.Setenv("LLM_PROVIDER", "deepseek")
+	t.Setenv("LLM_API_KEY", "sk-deepseek-key-12345")
+	t.Setenv("LLM_BASE_URL", "")
+	t.Setenv("LLM_MODEL", "")
+
+	llm, ok := NewLLMFromEnv()
+	if !ok {
+		t.Fatal("expected DeepSeek LLM to be detected and initialized")
+	}
+	if llm.BaseURL != "https://api.deepseek.com" {
+		t.Fatalf("expected DeepSeek base URL, got %q", llm.BaseURL)
+	}
+	if llm.Model != "deepseek-chat" {
+		t.Fatalf("expected DeepSeek default model deepseek-chat, got %q", llm.Model)
+	}
+}
+
 func TestRateLimit(t *testing.T) {
 	rateMu.Lock()
 	rateTokens = 1.0
