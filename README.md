@@ -29,8 +29,8 @@ make migrate   # run migrations (uses ./migrations:/migrations in compose)
 make test      # go vet + go test ./...
 ```
 
-API: `POST /events`, `GET /payments/:id/timeline`, `GET /exceptions`, `GET /exceptions/:id`, `POST /reconcile/:id`, `POST /exceptions/:id/investigate`, `GET /health`
-UI: `http://localhost:8080/` — **React** (CDN, no build) single page: timeline + exceptions + investigate + fault demos. Go serves static `web/index.html` (~50KB brutalist, declumped). No `npm install`, no Vite. AI verdict is white card with pulse + ⬤ AI DECISION banner (not black JSON dump) — `MISSING_SETTLEMENT` red / `AMOUNT_MISMATCH` blue, impact, evidence chips, collapsed Raw JSON.
+API: `POST /events`, `GET /payments/:id/timeline`, `GET /exceptions`, `GET /exceptions/:id`, `POST /reconcile/:id`, `POST /exceptions/:id/investigate`, `POST /query`, `GET /health`
+UI: `http://localhost:8080/` — **React** (CDN, no build) single page: timeline + exceptions + investigate + fault demos + NL Search Bar + AI Cost Tracker + ELI5 toggle. Go serves static `web/index.html` (~50KB brutalist). No `npm install`, no Vite. AI verdict is high-contrast card with pulse + ⬤ AI DECISION banner, token economics badge (`$0.00028` / `99.8% saved vs GPT-4`), evidence chips, and collapsed Raw JSON.
 
 Bus: `internal/bus` wired — `make up` = in-process (`BUS` disabled, ticker 10s), `BUS=redpanda docker compose --profile bus up` = durable Redpanda (`redpanda:9092` / `localhost:19092`, topic `payments`, pandaproxy `:8082`, consumer `reconciler`). Publish best-effort, fallback direct; `go build -tags kafka` for `segmentio/kafka-go` path.
 
@@ -42,35 +42,40 @@ curl -X POST http://localhost:8080/events -H "Content-Type: application/json" \
 curl http://localhost:8080/payments/PAY-1001/timeline | jq
 curl http://localhost:8080/exceptions | jq
 curl -X POST http://localhost:8080/exceptions/<id>/investigate | jq
+
+# Safe Natural Language Query (Read-Only PostgreSQL Filter)
+curl -X POST http://localhost:8080/query -H "Content-Type: application/json" \
+  -d '{"query":"show gaps over 10 lakh"}' | jq
 ```
 
-## LLM via API key (optional)
+## AI Architecture & Economics
 
 Mock is default — no keys needed, tests pass offline.
 
-To use a real model (Groq, OpenAI, OpenRouter, Ollama):
+To use a real model (Groq, DeepSeek, OpenAI, OpenRouter, Ollama):
 
 ```
 # .env
 LLM_API_KEY=gsk_...   # Groq key (starts with gsk_) auto-selects Groq provider & llama-3.3-70b-versatile
+# OR for DeepSeek:
+LLM_PROVIDER=deepseek
+LLM_API_KEY=sk-...
+LLM_MODEL=deepseek-chat
 # OR for OpenAI:
 LLM_PROVIDER=openai
 LLM_API_KEY=sk-...
 LLM_MODEL=gpt-4o-mini
 ```
 
-Or export:
-
-```
-$env:LLM_API_KEY="gsk_..."; go run ./cmd/server
-```
-
-**Guardrails & Anti-Hallucination:**
-1. **Evidence Grounding:** `validateGrounding()` ensures every cited ID exists in the database bundle (`E-*`, `S-*`, `L-*`). Hallucinating `PAY-ID` or phantom IDs is rejected.
+**Guardrails & Smart AI Architecture:**
+1. **Evidence Grounding:** `validateGrounding()` ensures every cited ID exists in the database bundle (`E-*`, `S-*`, `L-*`). Hallucinating phantom IDs is strictly rejected.
 2. **Deterministic Fallback:** On any JSON error, invalid ID, or API outage, the system falls back to `MockInvestigator`. Zero hallucinated numbers.
-3. **Rate Limiting:** Token-bucket limiter restricts LLM calls to 5 req/min.
-4. **Audit Logging:** Every prompt bundle and LLM response is persisted in `audit_log` with timestamp and error details (`LLM_AUDIT_ENABLED=true`).
-5. **No State Mutation:** AI can only read evidence bundles and return findings; it cannot alter ledgers or trigger payouts.
+3. **Smart Pattern Cache:** Thread-safe cache (`sync.RWMutex`) indexes evidence signatures — repeated queries return in **1ms for $0.00** (`cache_hit: true`).
+4. **Token Economics:** Tracks real token usage, latency (ms), and estimated cost per investigation (~$0.00028 vs $0.15 on GPT-4).
+5. **ELI5 Business Mode:** 1-click toggle translating raw double-entry accounting terms into plain English for executives.
+6. **Safe NL Query (`POST /query`):** Translates plain English questions into safe, parameterized read-only queries against PostgreSQL double-entry audit records.
+7. **Rate Limiting & Audit:** In-memory token bucket (5 req/min) + full prompt/response persistence in `audit_log`.
+8. **No State Mutation:** AI is strictly read-only; it can never alter ledgers or initiate refunds.
 
 Docker:
 

@@ -143,6 +143,7 @@ Special: `CAPTURED` or `SETTLED` → `REFUNDED`
 | `POST` | `/reconcile/{id}` | Triggers immediate reconciliation worker for a payment ID. | `200 OK` (`reconciled: bool, type: string`) |
 | `POST` | `/exceptions/{id}/investigate` | Compiles Evidence Bundle from DB, calls AI Investigator with strict guardrails, returns structured forensic finding. | `200 OK` |
 | `POST` | `/exceptions/{id}/resolve` | Human resolution of an open exception. | `200 OK` |
+| `POST` | `/query` | Safe Natural Language Query endpoint executing parameterized read-only filters over PostgreSQL double-entry audit records. | `200 OK` |
 | `GET` | `/metrics` | Returns totals: total payments, open exceptions, at-risk impact amount, reconciliation rate. | `200 OK` |
 | `GET` | `/health` | Health check endpoint. | `200 OK` (`status: "OK"`) |
 
@@ -163,12 +164,18 @@ Special: `CAPTURED` or `SETTLED` → `REFUNDED`
 ```json
 {
   "finding": "MISSING_SETTLEMENT",
-  "financial_impact": 100000,
+  "financial_impact": 145000000,
   "likely_cause": "settlement receipt missing for captured payment — ledger variance",
-  "evidence": ["E-M1", "E-M2", "E-M3"],
+  "evidence": ["E-ENT-1", "E-ENT-2", "E-ENT-3"],
   "recommended_action": "check settlement receipt S and ledger page L — reconcile or raise manual settlement",
   "confidence": "HIGH",
-  "can_auto_resolve": false
+  "can_auto_resolve": false,
+  "tokens_used": 380,
+  "estimated_cost_usd": 0.00028,
+  "model_used": "llama-3.3-70b-versatile",
+  "latency_ms": 45,
+  "cache_hit": false,
+  "simple_explanation": "A customer paid ₹14.50 Lakh, but the bank settlement batch has not arrived. Action: Contact bank settlement clearing desk to re-batch."
 }
 ```
 
@@ -181,10 +188,29 @@ Special: `CAPTURED` or `SETTLED` → `REFUNDED`
 type EvidenceBundle struct {
     PaymentID   string   `json:"payment_id"`
     Amount      int64    `json:"amount"`
-    Events      []string `json:"events"`      // E-* IDs
-    Settlements []string `json:"settlements"` // S-* IDs
-    LedgerIDs   []string `json:"ledger_ids"`  // L-* IDs
+    Events      []string `json:"events"`      // event_ids (E-*)
+    Settlements []string `json:"settlements"` // settlement_ids (S-*)
+    LedgerIDs   []string `json:"ledger_ids"`  // ledger_ids (L-*)
     Exception   string   `json:"exception"`
+}
+```
+
+### Structured Investigation Output:
+```go
+type Investigation struct {
+    Finding           string   `json:"finding"`
+    FinancialImpact   int64    `json:"financial_impact"`
+    LikelyCause       string   `json:"likely_cause"`
+    Evidence          []string `json:"evidence"`
+    RecommendedAction string   `json:"recommended_action"`
+    Confidence        string   `json:"confidence"`
+    CanAutoResolve    bool     `json:"can_auto_resolve"`
+    TokensUsed        int      `json:"tokens_used,omitempty"`
+    EstimatedCostUSD  float64  `json:"estimated_cost_usd,omitempty"`
+    ModelUsed         string   `json:"model_used,omitempty"`
+    LatencyMs         int64    `json:"latency_ms,omitempty"`
+    CacheHit          bool     `json:"cache_hit,omitempty"`
+    SimpleExplanation string   `json:"simple_explanation,omitempty"`
 }
 ```
 
