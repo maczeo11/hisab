@@ -461,41 +461,7 @@
     .heroArrow { width: 100%; height: 20px; transform: rotate(90deg); }
   }
 
-  .demoGuide {
-    border: var(--border-width) solid var(--ink);
-    background: var(--paper);
-    padding: var(--space-lg);
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: var(--space-lg);
-    margin: 0 0 var(--space-lg);
-    box-shadow: 4px 4px 0 var(--ink);
-  }
-  @media(max-width: 720px) { .demoGuide { grid-template-columns: 1fr; } }
 
-  .guideSteps { display: flex; gap: var(--space-sm); flex-wrap: wrap; }
-  .gStep {
-    flex: 1;
-    min-width: 120px;
-    border: 1.5px solid var(--ink);
-    background: #fff;
-    padding: 10px;
-    font-size: var(--text-xs);
-    line-height: 1.4;
-  }
-  .gStep b { display: block; font-size: var(--text-xs); letter-spacing: 0.06em; margin-bottom: 3px; }
-
-  .faultGrid { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-sm); font-size: var(--text-xs); }
-  .faultItem {
-    border: 1.5px solid var(--ink);
-    padding: 8px 10px;
-    background: #fff;
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    gap: var(--space-sm);
-  }
-  .faultItem.pass { border-color: var(--ok); background: #f0fff0; }
 
   .auditRow {
     font-size: var(--text-xs);
@@ -736,41 +702,6 @@ function HeroStrip() {
       <div className="heroBox" style={{ background: 'var(--ink)', color: '#fff', borderRight: 'none' }}>
         <small style={{ color: '#ccc' }}>HISAB ANSWERS</small><b style={{ color: '#fff' }}>WHERE DID ₹1,000 GO?</b>
         <small style={{ color: '#fffff0' }}>Reconcile + Evidence E/S/L + AI explains</small>
-      </div>
-    </div>
-  );
-}
-
-function DemoGuide({ exceptions, metrics }) {
-  const hasMissing = exceptions.some(e => e.type === 'MISSING_SETTLEMENT');
-  const hasMismatch = exceptions.some(e => e.type === 'AMOUNT_MISMATCH');
-  const total = exceptions.length;
-
-  return (
-    <div className="demoGuide">
-      <div>
-        <div style={{ fontWeight: 800, fontSize: '12px', marginBottom: 8 }}>◉ 30-SECOND DEMO — click buttons below left to right</div>
-        <div className="guideSteps">
-          <div className="gStep"><b>1 ▶ CLEAN</b>INITIATED→SETTLED<br/><span className="muted">5 events • 1 receipt • 0 variance</span></div>
-          <div className="gStep"><b>2 ⚠ VARIANCE</b>CAPTURED only + Reconcile<br/><span className="muted">Missing receipt → exception ₹1,000</span></div>
-          <div className="gStep"><b>3 E / S / L</b>Evidence folio pages<br/><span className="muted">Every claim cites E/S/L id</span></div>
-          <div className="gStep"><b>4 ◉ INVESTIGATE</b>AI verdict on top<br/><span className="muted">Grounded • never writes ledger</span></div>
-        </div>
-        <div className="muted" style={{ marginTop: 8 }}>Deterministic Go+Postgres owns money. <b>AI only reads bundle</b>. Weak evidence → INSUFFICIENT_EVIDENCE.</div>
-      </div>
-      <div>
-        <div style={{ fontWeight: 800, fontSize: '11px', marginBottom: 8 }}>
-          5 FAULTS — automated <span className="muted" style={{ fontWeight: 400 }}>(powershell scripts/inject.ps1)</span> 
-          <span className={`badge ${total > 0 ? 'warn' : 'ok'}`} style={{ marginLeft: 6 }}>{total} exceptions</span>
-        </div>
-        <div className="faultGrid">
-          <div className={`faultItem ${total >= 0 ? 'pass' : ''}`}><span>1 Duplicate CAPTURED</span><span className="badge ok">idempotent</span></div>
-          <div className={`faultItem ${hasMissing ? 'pass' : ''}`}><span>2 Missing settlement</span><span className={`badge ${hasMissing ? 'ok' : 'warn'}`}>{hasMissing ? 'DETECTED' : 'pending'}</span></div>
-          <div className="faultItem"><span>3 Out-of-order REFUNDED</span><span className="badge ok">409 + audit</span></div>
-          <div className="faultItem"><span>4 Timeout retry</span><span className="badge ok">200 duplicate</span></div>
-          <div className={`faultItem ${hasMismatch ? 'pass' : ''}`}><span>5 SUCCESS vs 0</span><span className={`badge ${hasMismatch ? 'bad' : 'warn'}`}>{hasMismatch ? 'MISMATCH' : 'pending'}</span></div>
-          <div className="faultItem"><span>Invariant</span><span className="badge ok" title="captured - refunded = net_settled + outstanding">HOLDS ✓</span></div>
-        </div>
       </div>
     </div>
   );
@@ -1088,7 +1019,6 @@ function App() {
 
       <HeroStrip />
       <KpisMemo exceptions={exceptions} timelineData={timelineData} metrics={metrics} />
-      <DemoGuide exceptions={exceptions} metrics={metrics} />
 
       {(isInvestigating || loading) && (
         <div className="scannerBox" role="status">
