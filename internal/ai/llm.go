@@ -248,7 +248,7 @@ func (l *LLMInvestigator) Investigate(ctx context.Context, b EvidenceBundle) (In
 
 	// Strict Guardrails & Grounding validation
 	if err := validateInvestigationGuardrails(b, inv); err != nil {
-		return fallback(b, fmt.Errorf("guardrails failed: %w", err))
+		return fallbackWithReason(b, err, true, "guardrail/grounding validation failed: "+err.Error())
 	}
 
 	// Calculate tokens & production economics
@@ -349,9 +349,23 @@ func validateGrounding(b EvidenceBundle, inv Investigation) error {
 }
 
 func fallback(b EvidenceBundle, cause error) (Investigation, error) {
+	return fallbackWithReason(b, cause, false, "")
+}
+
+func fallbackWithReason(b EvidenceBundle, cause error, guardrail bool, reason string) (Investigation, error) {
 	// fallback to deterministic mock — never invent, never leak internal error
 	m := &MockInvestigator{}
 	inv, _ := m.Investigate(context.Background(), b)
+	inv.GuardrailTriggered = guardrail
+	if reason != "" {
+		inv.GuardrailReason = reason
+	} else if cause != nil {
+		inv.GuardrailReason = cause.Error()
+	}
 	return inv, nil
+}
+
+func CheckGrounding(b EvidenceBundle, inv Investigation) error {
+	return validateInvestigationGuardrails(b, inv)
 }
 

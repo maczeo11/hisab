@@ -55,6 +55,7 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("GET /exceptions", s.handleListExceptions)
 	mux.HandleFunc("GET /exceptions/{id}", s.handleGetException)
 	mux.HandleFunc("POST /exceptions/{id}/investigate", s.handleInvestigate)
+	mux.HandleFunc("POST /demo/guardrail", s.handleGuardrailDemo)
 	mux.HandleFunc("POST /exceptions/{id}/resolve", s.handleResolve)
 	mux.HandleFunc("POST /reconcile/{id}", s.handleReconcile)
 	mux.HandleFunc("POST /query", s.handleQuery)
@@ -245,6 +246,113 @@ func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(metrics)
+}
+
+func (s *Server) handleGuardrailDemo(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		PaymentID string `json:"payment_id"`
+	}
+	_ = json.NewDecoder(r.Body).Decode(&req)
+	id := strings.TrimSpace(req.PaymentID)
+	if id == "" {
+		id = "PAY-1001"
+	}
+
+	bundle := ai.EvidenceBundle{PaymentID: id, Exception: id}
+	if data, err := s.Store.Timeline(r.Context(), id); err == nil {
+		if p, ok := data["payment"].(store.Payment); ok {
+			bundle.Amount = p.Amount
+		} else if pm, ok := data["payment"].(map[string]any); ok {
+			if amt, ok := pm["amount"].(int64); ok {
+				bundle.Amount = amt
+			} else if amt, ok := pm["amount"].(float64); ok {
+				bundle.Amount = int64(amt)
+			}
+		}
+		if evs, ok := data["events"].([]map[string]any); ok {
+			for _, ev := range evs {
+				if eid, ok := ev["event_id"].(string); ok {
+					bundle.Events = append(bundle.Events, eid)
+				}
+			}
+		}
+		if sess, ok := data["settlements"].([]map[string]any); ok {
+			for _, ss := range sess {
+				if sid, ok := ss["settlement_id"].(string); ok {
+					bundle.Settlements = append(bundle.Settlements, sid)
+				}
+			}
+		}
+		if ledger, ok := data["ledger"].([]map[string]any); ok {
+			for _, le := range ledger {
+				if lid, ok := le["entry_id"].(string); ok {
+					bundle.LedgerIDs = append(bundle.LedgerIDs, lid)
+				}
+			}
+		}
+	} else if exc, err := s.Store.GetException(r.Context(), id); err == nil {
+		bundle.PaymentID = exc.PaymentID
+		bundle.Exception = exc.ExceptionID
+		bundle.Events = exc.EvidenceIDs
+		bundle.Amount = exc.FinancialImpact
+		if data, err := s.Store.Timeline(r.Context(), exc.PaymentID); err == nil {
+			if evs, ok := data["events"].([]map[string]any); ok {
+				for _, ev := range evs {
+					if eid, ok := ev["event_id"].(string); ok {
+						bundle.Events = append(bundle.Events, eid)
+					}
+				}
+			}
+			if sess, ok := data["settlements"].([]map[string]any); ok {
+				for _, ss := range sess {
+					if sid, ok := ss["settlement_id"].(string); ok {
+						bundle.Settlements = append(bundle.Settlements, sid)
+					}
+				}
+			}
+			if ledger, ok := data["ledger"].([]map[string]any); ok {
+				for _, le := range ledger {
+					if lid, ok := le["entry_id"].(string); ok {
+						bundle.LedgerIDs = append(bundle.LedgerIDs, lid)
+					}
+				}
+			}
+		}
+	}
+
+	hallucinated := ai.Investigation{
+		Finding:           "MISSING_SETTLEMENT",
+		FinancialImpact:   bundle.Amount,
+		LikelyCause:       "settlement receipt missing for captured payment",
+		Evidence:          []string{bundle.PaymentID},
+		Confidence:        "HIGH",
+		CanAutoResolve:    false,
+	}
+
+	groundErr := ai.CheckGrounding(bundle, hallucinated)
+	grounded, _ := (&ai.MockInvestigator{}).Investigate(r.Context(), bundle)
+
+	allowed := append([]string{}, bundle.Events...)
+	allowed = append(allowed, bundle.Settlements...)
+	allowed = append(allowed, bundle.LedgerIDs...)
+
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(map[string]any{
+		"demo":                  "guardrail_self_test",
+		"payment_id":           bundle.PaymentID,
+		"allowed_evidence_ids": allowed,
+		"simulated_ai_attempt": hallucinated,
+		"guardrail_passed":     groundErr == nil,
+		"guardrail_reason":     errMsg(groundErr),
+		"fallback":             grounded,
+	})
+}
+
+func errMsg(e error) string {
+	if e == nil {
+		return ""
+	}
+	return e.Error()
 }
 
 func (s *Server) handleInvestigate(w http.ResponseWriter, r *http.Request) {

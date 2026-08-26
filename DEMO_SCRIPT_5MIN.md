@@ -121,6 +121,10 @@
 > *We implemented 4 strict anti-hallucination layers in Go:*
 > 1. **Evidence Grounding Validator:** The LLM is explicitly forbidden from citing `PAY-ID`. It can *only* cite database PKs (`E-` or `S-` records). If it invents a single ID not in the bundle, `validateGrounding()` fails instantly.
 > 2. **Deterministic Fallback:** If the LLM produces invalid JSON, hallucinates an amount, or hits a rate limit, the system gracefully falls back to our deterministic rule-based engine. Zero downtime, zero invented numbers.
+> 
+> *(Click button: `🛡️ GUARDRAIL TEST`)*
+> *"And here is the proof: the Guardrail Self-Test simulates the AI citing `PAY-1001` — an entity ID, not a real evidence primary key. `validateGrounding()` rejects it instantly and falls back to the deterministic engine with real `E-*`/`S-*`/`L-*` citations. That single click is our entire thesis made visible."*
+> 
 > 3. **Mathematical Precision:**
 >    - **Precision:** 100% (No false financial mutations)
 >    - **Recall:** 100% across all 5 fault suites

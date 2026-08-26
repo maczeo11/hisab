@@ -27,6 +27,8 @@ type Investigation struct {
 	LatencyMs         int64    `json:"latency_ms,omitempty"`
 	CacheHit          bool     `json:"cache_hit,omitempty"`
 	SimpleExplanation string   `json:"simple_explanation,omitempty"`
+	GuardrailTriggered bool    `json:"guardrail_triggered,omitempty"`
+	GuardrailReason    string  `json:"guardrail_reason,omitempty"`
 }
 
 type Investigator interface {

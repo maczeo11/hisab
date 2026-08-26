@@ -114,6 +114,9 @@ INITIATED ──► AUTHORIZED ──► CAPTURED ──► SETTLEMENT_PENDING �
                                  └──► REFUNDED (terminal)
 ```
 
+### 🛡️ 2b. Guardrail Self-Test (Live Hallucination Proof)
+Click **🛡️ GUARDRAIL TEST** in the dashboard (or `POST /demo/guardrail`) to watch the grounding validator in action. The system simulates an AI attempt that cites a payment entity ID (`PAY-...`) instead of a real bundle primary key, `validateGrounding()` rejects it instantly, and the response falls back to the deterministic engine with properly grounded `E-*`/`S-*`/`L-*` evidence. This proves the core thesis on screen: *a hallucinated number in a ledger is dangerous, and grounding blocks it before any amount reaches finance.* No API key required — the demo is fully reproducible offline.
+
 ### 🤖 2. Evidence-Grounded AI Investigation
 ```bash
 curl -X POST http://localhost:8080/exceptions/PAY-MISS/investigate
@@ -361,6 +364,7 @@ hisab/
 | `GET` | `/payments/{id}/timeline` | Returns full payment lifecycle, settlements, derived ledger, and audit seals |
 | `GET` | `/exceptions` | Lists active financial variances flagged by the reconciler |
 | `POST` | `/exceptions/{id}/investigate` | Triggers grounded AI investigation with evidence citation |
+| `POST` | `/demo/guardrail` | Guardrail self-test: shows the grounding validator rejecting a hallucinated evidence ID and falling back to the deterministic engine |
 | `POST` | `/exceptions/{id}/resolve` | Human ops seal to close variance (AI never seals money) |
 | `POST` | `/reconcile/{id}` | On-demand reconciliation check for a specific payment |
 | `POST` | `/query` | Safe Natural Language query filter over financial records |

@@ -144,6 +144,46 @@ func TestHealthAndUI(t *testing.T) {
 	}
 }
 
+func TestGuardrailDemo(t *testing.T) {
+	st := &store.Store{}
+	srv := New(&ai.MockInvestigator{}, st)
+	ts := httptest.NewServer(srv.Routes())
+	defer ts.Close()
+
+	// Create a folio so the bundle has real E- ids allowed as evidence.
+	for _, et := range []string{"INITIATED", "AUTHORIZED", "CAPTURED"} {
+		b, _ := json.Marshal(map[string]any{"event_id": "E-" + et, "payment_id": "PAY-GUARD", "event_type": et, "amount": 100000, "event_time": "2026-08-21T10:00:00Z", "source": "GATEWAY"})
+		http.Post(ts.URL+"/events", "application/json", bytes.NewReader(b))
+	}
+
+	body, _ := json.Marshal(map[string]string{"payment_id": "PAY-GUARD"})
+	resp, err := http.Post(ts.URL+"/demo/guardrail", "application/json", bytes.NewReader(body))
+	if err != nil {
+		t.Fatalf("guardrail demo failed: %v", err)
+	}
+	if resp.StatusCode != 200 {
+		t.Fatalf("guardrail demo expected 200 got %d", resp.StatusCode)
+	}
+	var out map[string]any
+	json.NewDecoder(resp.Body).Decode(&out)
+
+	if out["guardrail_passed"].(bool) {
+		t.Fatal("expected guardrail_passed=false when AI cites payment id")
+	}
+	allowed, _ := out["allowed_evidence_ids"].([]any)
+	if len(allowed) == 0 {
+		t.Fatal("expected real E- ids in allowed_evidence_ids")
+	}
+	fallback, _ := out["fallback"].(map[string]any)
+	if fallback == nil {
+		t.Fatal("expected grounded fallback result")
+	}
+	fbEv, _ := fallback["evidence"].([]any)
+	if len(fbEv) == 0 {
+		t.Fatal("expected fallback to cite real evidence ids")
+	}
+}
+
 func TestNaturalLanguageQuery(t *testing.T) {
 	st := &store.Store{}
 	srv := New(&ai.MockInvestigator{}, st)

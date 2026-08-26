@@ -787,6 +787,7 @@ function App() {
   const [metrics, setMetrics] = useState(null);
   const [investigation, setInvestigation] = useState('> investigator -- open flagged row — cites E/S/L pages. AI never writes ledger. Weak bundle → INSUFFICIENT_EVIDENCE');
   const [investigationJson, setInvestigationJson] = useState(null);
+  const [guardrailJson, setGuardrailJson] = useState(null);
   const [isInvestigating, setIsInvestigating] = useState(false);
   const [highlightVerdict, setHighlightVerdict] = useState(false);
   const [toasts, setToasts] = useState([]);
@@ -1027,6 +1028,22 @@ function App() {
     setBusyDemo(null);
   }, [loadTimeline, loadExceptions, fetchMetrics]);
 
+  const demoGuardrail = useCallback(async () => {
+    const useId = (exceptions[0]?.payment_id || pid || 'PAY-1001').trim();
+    setBusyDemo('guardrail');
+    try {
+      const r = await fetch(`${base}/demo/guardrail`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ payment_id: useId }) });
+      const j = await r.json();
+      setGuardrailJson(j);
+      pushLog(`Guardrail self-test on ${useId}`);
+      pushToast(`Guardrail: ${j.guardrail_passed ? 'PASSED' : 'REJECTED hallucination ✓'}`);
+    } catch {
+      pushToast('Guardrail test failed');
+    } finally {
+      setBusyDemo(null);
+    }
+  }, [exceptions, pid]);
+
   const runAll = useCallback(async () => {
     setBusyDemo('all');
     await demoMissing();
@@ -1124,6 +1141,7 @@ function App() {
         <button className="secondary" onClick={demoDuplicate} disabled={loading}>⧉ DUPLICATE</button>
         <button className="secondary" onClick={demoOOO} disabled={loading}>↯ OUT-OF-ORDER</button>
         <button className="ghost" onClick={runAll} disabled={loading}>RUN ALL SCENARIOS</button>
+        <button className="secondary" onClick={demoGuardrail} disabled={loading}>🛡️ GUARDRAIL TEST</button>
         <span className="muted" style={{ marginLeft: 'auto' }}>Writes live Postgres + double-entry ledger</span>
       </div>
 
@@ -1467,6 +1485,48 @@ function App() {
           </div>
         )}
       </div>
+
+      {/* Guardrail Self-Test — proves AI cannot cite fake IDs */}
+      {guardrailJson && (
+        <div className="card" style={{ marginTop: 16, borderWidth: 3, borderColor: 'var(--accent)' }} id="guardrail-card">
+          <h3>🛡️ GUARDRAIL SELF-TEST — AI HALLUCINATION CAUGHT <span>POST /demo/guardrail → validateGrounding() on real bundle</span></h3>
+          <div style={{ fontWeight: 800, fontSize: '11px', marginBottom: 8 }}>
+            ALLOWED EVIDENCE IDS (from DB bundle):{' '}
+            {guardrailJson.allowed_evidence_ids?.length ? (
+              guardrailJson.allowed_evidence_ids.map(id => {
+                const k = id.startsWith('E') ? 'e' : id.startsWith('S') || id.startsWith('B') ? 's' : 'l';
+                return <span key={id} className={`chip ${k}`} style={{ margin: '2px' }}>{id}</span>;
+              })
+            ) : (
+              <span className="muted">none — bundle empty → INSUFFICIENT_EVIDENCE</span>
+            )}
+          </div>
+          <div className="verdictGrid">
+            <div className="verdictCell" style={{ background: '#fff0f0', borderColor: 'var(--accent)' }}>
+              <div className="verdictLabel" style={{ color: 'var(--accent)' }}>❌ AI ATTEMPTED TO CITE</div>
+              <pre style={{ margin: 0, background: '#0a0a0a', color: '#fffff0' }}>{JSON.stringify(guardrailJson.simulated_ai_attempt, null, 2)}</pre>
+            </div>
+            <div className="verdictCell" style={{ background: '#f0fff0', borderColor: 'var(--ok)' }}>
+              <div className="verdictLabel" style={{ color: 'var(--ok)' }}>✅ VALIDATOR REJECTED → FELL BACK</div>
+              <div style={{ fontWeight: 800, fontSize: '12px', color: 'var(--accent)' }}>guardrail_passed: {String(guardrailJson.guardrail_passed)}</div>
+              <div className="muted">{guardrailJson.guardrail_reason || "no violation"}</div>
+              <div style={{ marginTop: 8, fontWeight: 800, fontSize: '12px', color: 'var(--ok)' }}>Safe grounded result (real E/S/L ids):</div>
+              <div className="row">
+                {guardrailJson.fallback?.evidence?.map(id => {
+                  const k = id.startsWith('E') ? 'e' : id.startsWith('S') || id.startsWith('B') ? 's' : 'l';
+                  return <span key={id} className={`chip ${k}`}>{id}</span>;
+                })}
+              </div>
+              <div className="muted" style={{ marginTop: 4 }}>
+                {guardrailJson.fallback?.finding} • ₹{(guardrailJson.fallback?.financial_impact / 100).toFixed(2)} • {guardrailJson.fallback?.confidence}
+              </div>
+            </div>
+          </div>
+          <div className="verdictFooter">
+            <span className="muted">A hallucinated sentence is annoying. A hallucinated number in a ledger is dangerous — grounding blocks it before any amount reaches finance.</span>
+          </div>
+        </div>
+      )}
 
       {/* Architecture & Footer */}
       <div className="card" style={{ marginTop: 16, background: 'var(--paper-alt)' }}>
