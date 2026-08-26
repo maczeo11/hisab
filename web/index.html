@@ -606,7 +606,7 @@ function useHealth() {
 function Kpis({ exceptions, timelineData, metrics }) {
   const totalImpact = useMemo(() => exceptions.reduce((a,e) => a + (e.financial_impact || 0), 0), [exceptions]);
   const pending = exceptions.filter(e => e.status === "OPEN").length;
-  const rate = metrics?.reconciliation_rate ? `${metrics.reconciliation_rate}%` : (timelineData?.settlements?.[0] ? (timelineData.settlements[0].expected_amount === timelineData.settlements[0].actual_amount ? "100%" : "VARIANCE") : "—");
+  const rate = (metrics?.reconciliation_rate != null && metrics.reconciliation_rate !== "") ? `${metrics.reconciliation_rate}%` : (timelineData?.settlements?.[0] ? (timelineData.settlements[0].expected_amount === timelineData.settlements[0].actual_amount ? "100%" : "VARIANCE") : "—");
   const totalPayments = metrics?.total_payments ?? (timelineData ? 1 : 0);
   const auditCount = timelineData?.audit?.length ?? metrics?.total_audit ?? 0;
 
@@ -725,6 +725,14 @@ function App() {
   const [busyDemo, setBusyDemo] = useState(null);
   const [filter, setFilter] = useState('ALL');
   const [recent, setRecent] = useState([]);
+  const [dupBanner, setDupBanner] = useState(null);
+  // Unified Fault Injection Console — every demo appends a structured row here
+  const [eventLog, setEventLog] = useState([]);
+  const pushEventRow = (label, paymentId, httpCode, status, detail) => {
+    const ts = new Date().toLocaleTimeString();
+    setEventLog(l => [{ ts, label, paymentId, httpCode, status, detail }, ...l].slice(0, 12));
+    pushLog(`${label} ${paymentId} → ${httpCode} ${status}${detail ? ' • ' + detail : ''}`);
+  };
   const loading = busyDemo !== null;
 
   const pushToast = (msg) => {
@@ -850,6 +858,7 @@ function App() {
         setHighlightVerdict(true);
         setTimeout(() => setHighlightVerdict(false), HIGHLIGHT_MS);
         setTimeout(() => document.getElementById('investigation-card')?.scrollIntoView({ behavior: 'smooth', block: 'center' }), SCROLL_DELAY_MS);
+        pushEventRow('INVESTIGATE', j.payment_id || useId, 200, j.finding, `${j.confidence} • ₹${(j.financial_impact/100).toFixed(2)} • ${j.evidence?.length || 0} E/S/L`);
         pushToast(`◉ DECISION: ${j.finding} • ₹${(j.financial_impact/100).toFixed(2)} • ${j.confidence}`);
       } catch {
         setInvestigation(txt);
@@ -867,6 +876,7 @@ function App() {
     const pay = 'PAY-ENT-' + Math.floor(Math.random() * 9000 + 1000);
     setPid(pay);
     setBusyDemo('normal');
+    setDupBanner(null);
     for (const s of [
       { event_id: rid(), payment_id: pay, source: 'GATEWAY', event_type: 'INITIATED', amount: 25000000, event_time: nowISO() },
       { event_id: rid(), payment_id: pay, source: 'GATEWAY', event_type: 'AUTHORIZED', amount: 25000000, event_time: nowISO() },
@@ -880,6 +890,7 @@ function App() {
     await loadTimeline(pay);
     await loadExceptions();
     await fetchMetrics();
+    pushEventRow('CLEAN', pay, 202, 'accepted', '5/5 events → SETTLED • invariant holds');
     setBusyDemo(null);
     pushToast(`Clean folio ${pay} — ₹2,50,000.00 reconciled ✓`);
   }, [loadTimeline, loadExceptions, fetchMetrics]);
@@ -888,6 +899,7 @@ function App() {
     const pay = 'PAY-ENT-' + Math.floor(Math.random() * 9000 + 1000);
     setPid(pay);
     setBusyDemo('missing');
+    setDupBanner(null);
     for (const b of [
       { event_id: rid(), payment_id: pay, source: 'GATEWAY', event_type: 'INITIATED', amount: 145000000, event_time: nowISO() },
       { event_id: rid(), payment_id: pay, source: 'GATEWAY', event_type: 'AUTHORIZED', amount: 145000000, event_time: nowISO() },
@@ -899,6 +911,7 @@ function App() {
     await loadTimeline(pay);
     await loadExceptions();
     await fetchMetrics();
+    pushEventRow('MISSING', pay, 202, 'accepted → reconcile MISSING_SETTLEMENT', 'CAPTURED 145000000 • settlement 0 • OPEN • evidence E IDs');
     setBusyDemo(null);
     pushToast(`Enterprise Variance ${pay} — MISSING_SETTLEMENT ₹14,50,000.00!`);
   }, [loadTimeline, loadExceptions, fetchMetrics]);
@@ -907,6 +920,7 @@ function App() {
     const pay = 'PAY-BATCH-' + Math.floor(Math.random() * 9000 + 1000);
     setPid(pay);
     setBusyDemo('mismatch');
+    setDupBanner(null);
     for (const b of [
       { event_id: rid(), payment_id: pay, source: 'GATEWAY', event_type: 'INITIATED', amount: 52500000, event_time: nowISO() },
       { event_id: rid(), payment_id: pay, source: 'GATEWAY', event_type: 'AUTHORIZED', amount: 52500000, event_time: nowISO() },
@@ -920,6 +934,7 @@ function App() {
     await loadTimeline(pay);
     await loadExceptions();
     await fetchMetrics();
+    pushEventRow('MISMATCH', pay, 202, 'accepted → reconcile AMOUNT_MISMATCH', 'expected 52500000 vs actual 0 • variance • OPEN');
     setBusyDemo(null);
     pushToast(`Batch Variance ${pay} — AMOUNT_MISMATCH ₹5,25,000.00!`);
   }, [loadTimeline, loadExceptions, fetchMetrics]);
@@ -929,16 +944,17 @@ function App() {
     if (!/^PAY-/.test(pay)) { pushToast('Enter PAY- id'); return; }
     setPid(pay);
     setBusyDemo('duplicate');
-    if (!exceptions.some(e => e.payment_id === pay) && !timelineData) {
+    // Only seed INITIATED/AUTHORIZED if this exact payment isn't already a loaded folio
+    if (!exceptions.some(e => e.payment_id === pay) && timelineData?.payment?.payment_id !== pay) {
       await postEvent({ event_id: rid(), payment_id: pay, source: 'GATEWAY', event_type: 'INITIATED', amount: 10000000, event_time: nowISO() });
       await postEvent({ event_id: rid(), payment_id: pay, source: 'GATEWAY', event_type: 'AUTHORIZED', amount: 10000000, event_time: nowISO() });
     }
-    const eid = rid();
-    const body = { event_id: eid, payment_id: pay, source: 'GATEWAY', event_type: 'CAPTURED', amount: 10000000, event_time: nowISO() };
+    const body = { event_id: rid(), payment_id: pay, source: 'GATEWAY', event_type: 'CAPTURED', amount: 10000000, event_time: nowISO() };
     const a = await postEvent(body);
     const b = await postEvent(body);
-    setTimelineRaw(`> idempotency — same event_id twice (payload_hash + event_id UNIQUE)\n> first  ${a.status} ${a.text}\n> second ${b.status} ${b.text}\n\nSecond → 200 duplicate_ignored — state+amount unchanged. Postgres prevents double-apply.`);
-    setTimelineData(null);
+    setDupBanner({ pay, first: a, second: b });
+    pushEventRow('DUPLICATE 1st', pay, a.status, a.json?.status || a.text.slice(0, 40), `event_id ${body.event_id}`);
+    pushEventRow('DUPLICATE 2nd', pay, b.status, b.json?.status || b.text.slice(0, 40), `same event_id ${body.event_id} • idempotent`);
     await loadTimeline(pay);
     await loadExceptions();
     await fetchMetrics();
@@ -949,11 +965,17 @@ function App() {
     const pay = 'PAY-O' + Math.floor(Math.random() * 9000 + 1000);
     setPid(pay);
     setBusyDemo('ooo');
+    setDupBanner(null);
     await postEvent({ event_id: rid(), payment_id: pay, source: 'GATEWAY', event_type: 'INITIATED', amount: 10000000, event_time: nowISO() });
     const r = await postEvent({ event_id: rid(), payment_id: pay, source: 'GATEWAY', event_type: 'REFUNDED', amount: 5000000, event_time: nowISO() });
-    setTimelineRaw(`> out-of-order: REFUNDED before CAPTURED (expected 409 invalid_transition)\n> ${r.status} ${r.text}\n\nState machine rejects — CanTransition(INITIATED→REFUNDED)=false — writes audit seal before→after.`);
+    pushEventRow('OUT-OF-ORDER', pay, r.status, r.json?.status || r.text.slice(0, 60), 'REFUNDED before CAPTURED • CanTransition rejected • audit sealed');
+    // Keep the explanatory note visible — loadTimeline below would overwrite raw, so preserve it
+    const oooNote = `> out-of-order: REFUNDED before CAPTURED (expected 409 invalid_transition)\n> ${r.status} ${r.text}\n\nState machine rejects — CanTransition(INITIATED→REFUNDED)=false — writes audit seal before→after.`;
+    setTimelineRaw(oooNote);
     setTimelineData(null);
     await loadTimeline(pay);
+    // Re-apply the OOO explanation after loadTimeline clobbers raw
+    setTimelineRaw(prev => oooNote + '\n\n' + (prev || ''));
     await loadExceptions();
     await fetchMetrics();
     setBusyDemo(null);
@@ -966,9 +988,11 @@ function App() {
       const r = await fetch(`${base}/demo/guardrail`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ payment_id: useId }) });
       const j = await r.json();
       setGuardrailJson(j);
-      pushLog(`Guardrail self-test on ${useId}`);
+      pushEventRow('GUARDRAIL', j.payment_id || useId, j.guardrail_passed ? 200 : 422, j.guardrail_passed ? 'PASSED' : 'REJECTED hallucination ✓', j.guardrail_reason || (j.used_real_exception ? `${j.exception_type} • real ${j.exception_id?.slice(0,8)}` : ''));
+      pushLog(`Guardrail self-test on ${j.payment_id || useId} • used_real=${!!j.used_real_exception}`);
       pushToast(`Guardrail: ${j.guardrail_passed ? 'PASSED' : 'REJECTED hallucination ✓'}`);
     } catch {
+      pushEventRow('GUARDRAIL', useId, 0, 'failed', 'fetch error');
       pushToast('Guardrail test failed');
     } finally {
       setBusyDemo(null);
@@ -976,7 +1000,9 @@ function App() {
   }, [exceptions, pid]);
 
   const runAll = useCallback(async () => {
+    // runAll manages its own busy state — sub-demos still run but won't flicker the loading bar
     setBusyDemo('all');
+    setEventLog([]);
     await demoMissing();
     await new Promise(r => setTimeout(r, 500));
     await demoBatchMismatch();
@@ -1057,8 +1083,12 @@ function App() {
           <div style={{ marginTop: 10, padding: '10px 14px', background: '#fff', border: '2px solid var(--ink)' }}>
             <div style={{ fontWeight: 800, fontSize: '12px' }}>
               📊 {nlResult.summary} 
-              <span className="badge ok" style={{ float: 'right' }}>{nlResult.execution_time} • {nlResult.source}</span>
             </div>
+            {nlResult.parser === "llm" && (
+              <div className="muted" style={{ marginTop: 6 }}>
+                🧠 LLM intent → {nlResult.intent?.type || "any type"}{nlResult.intent?.status ? " • " + nlResult.intent.status : ""}{nlResult.intent?.min_impact ? " • ≥ ₹" + (nlResult.intent.min_impact/100).toFixed(2) : ""}{nlResult.intent?.keywords?.length ? " • " + nlResult.intent.keywords.join(", ") : ""}
+              </div>
+            )}
           </div>
         )}
       </div>
@@ -1073,6 +1103,76 @@ function App() {
         <button className="ghost" onClick={runAll} disabled={loading}>RUN ALL SCENARIOS</button>
         <button className="secondary" onClick={demoGuardrail} disabled={loading}>🛡️ GUARDRAIL TEST</button>
         <span className="muted" style={{ marginLeft: 'auto' }}>Writes live Postgres + double-entry ledger</span>
+      </div>
+
+      {dupBanner && (
+        <div className="card" style={{ margin: '0 0 14px', borderColor: 'var(--ok)', borderWidth: 2 }}>
+          <div style={{ fontWeight: 800, fontSize: '12px' }}>⧉ IDEMPOTENCY CHECK — same event_id applied twice</div>
+          <div className="row" style={{ marginTop: 8, flexWrap: 'wrap' }}>
+            <span className="badge ok">1st CAPTURED → {dupBanner.first.status} {dupBanner.first.ok ? "accepted" : "rejected"}</span>
+            <span className={`badge ${dupBanner.second.status === 200 ? 'warn' : 'bad'}`}>2nd same event_id → {dupBanner.second.status} {dupBanner.second.status === 200 ? "duplicate_ignored" : "rejected"}</span>
+            <span className="muted">payment {dupBanner.pay} • Postgres UNIQUE(event_id, payload_hash) blocks double-apply → folio shows 1 CAPTURED</span>
+          </div>
+        </div>
+      )}
+
+      {/* Unified Fault Injection Console — every demo writes a structured row here */}
+      <div className="card" style={{ margin: '0 0 14px', borderWidth: '2.5px', borderColor: eventLog.length ? 'var(--ink)' : '#ccc' }} id="fault-console">
+        <div className="flex-between">
+          <div style={{ fontWeight: 800, fontSize: '12px' }}>
+            ⚡ FAULT INJECTION CONSOLE <span>unified output — every fault, one place</span>
+          </div>
+          <div className="row" style={{ margin: 0 }}>
+            <span className="muted">{eventLog.length} entries</span>
+            {eventLog.length > 0 && <button className="secondary" style={{ padding: '4px 8px', fontSize: '10px', minHeight: 'auto' }} onClick={() => setEventLog([])}>CLEAR</button>}
+          </div>
+        </div>
+        <div style={{ marginTop: 10, maxHeight: 260, overflow: 'auto', border: '2px solid var(--ink)', background: '#0a0a0a', color: '#fffff0' }}>
+          {eventLog.length === 0 ? (
+            <div style={{ padding: '14px', color: '#888', fontSize: '11px' }}>
+              No faults yet. Click any ⚡ demo button — every HTTP code and status lands here with live Postgres proof.
+              <div style={{ marginTop: 8, display: 'flex', gap: 6, flexWrap: 'wrap', opacity: 0.8 }}>
+                <span className="badge ok">202 accepted</span>
+                <span className="badge warn">200 duplicate_ignored</span>
+                <span className="badge bad">409 invalid_transition</span>
+                <span className="badge" style={{ background: '#6b7280', color: '#fff' }}>422 guardrail rejected</span>
+              </div>
+            </div>
+          ) : (
+            <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '11px' }}>
+              <thead>
+                <tr style={{ background: '#1a1a1a', color: '#fffff0' }}>
+                  <th style={{ padding: '6px 8px', textAlign: 'left', border: '1px solid #333' }}>WHEN</th>
+                  <th style={{ padding: '6px 8px', textAlign: 'left', border: '1px solid #333' }}>FAULT</th>
+                  <th style={{ padding: '6px 8px', textAlign: 'left', border: '1px solid #333' }}>PAYMENT</th>
+                  <th style={{ padding: '6px 8px', textAlign: 'center', border: '1px solid #333' }}>HTTP</th>
+                  <th style={{ padding: '6px 8px', textAlign: 'left', border: '1px solid #333' }}>STATUS</th>
+                  <th style={{ padding: '6px 8px', textAlign: 'left', border: '1px solid #333' }}>DETAIL</th>
+                </tr>
+              </thead>
+              <tbody>
+                {eventLog.map((r, i) => {
+                  const codeColor = r.httpCode === 409 ? '#ff3b30' : r.httpCode === 200 ? '#d97706' : r.httpCode === 202 ? '#16a34a' : r.httpCode === 422 ? '#dc2626' : r.httpCode === 0 ? '#888' : '#16a34a';
+                  const labelBg = r.label.startsWith('DUPLICATE') ? '#2563eb' : r.label === 'OUT-OF-ORDER' ? '#dc2626' : r.label === 'GUARDRAIL' ? '#16a34a' : r.label === 'MISSING' ? '#ff3b30' : r.label === 'MISMATCH' ? '#d97706' : '#0a0a0a';
+                  return (
+                    <tr key={i} style={{ borderBottom: '1px solid #333' }}>
+                      <td style={{ padding: '6px 8px', border: '1px solid #333', color: '#888' }}>{r.ts}</td>
+                      <td style={{ padding: '6px 8px', border: '1px solid #333' }}><span style={{ background: labelBg, color: '#fff', padding: '2px 6px', fontWeight: 800, fontSize: '10px' }}>{r.label}</span></td>
+                      <td style={{ padding: '6px 8px', border: '1px solid #333', fontWeight: 700 }}>{r.paymentId}</td>
+                      <td style={{ padding: '6px 8px', border: '1px solid #333', textAlign: 'center', fontWeight: 800, color: codeColor }}>{r.httpCode || '—'}</td>
+                      <td style={{ padding: '6px 8px', border: '1px solid #333', fontWeight: 700 }}>{r.status}</td>
+                      <td style={{ padding: '6px 8px', border: '1px solid #333', color: '#ccc' }}>{r.detail}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          )}
+        </div>
+        <div className="muted" style={{ marginTop: 6, display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+          <span><b>202</b> accepted • <b>200</b> idempotent • <b>409</b> state machine rejected • <b>422</b> guardrail rejected</span>
+          <span style={{ marginLeft: 'auto' }}>Unified from POST /events + POST /demo/guardrail • audit sealed in Postgres</span>
+        </div>
       </div>
 
       <div className="grid">
@@ -1238,9 +1338,12 @@ function App() {
                           onClick={async () => {
                             try {
                               const r = await fetch(`${base}/exceptions/${e.exception_id}/resolve`, { method: 'POST' });
-                              if (!r.ok) throw new Error(await r.text());
+                              const txt = await r.text();
+                              if (!r.ok) throw new Error(txt);
+                              pushEventRow('SEAL', e.payment_id, r.status, 'RESOLVED • human seal', `exception ${e.exception_id.slice(0,8)} • ${e.type}`);
                               pushToast('Sealed ' + e.exception_id.slice(0, 8));
                             } catch (err) {
+                              pushEventRow('SEAL', e.payment_id, 0, 'failed', String(err).slice(0, 80));
                               pushToast(String(err).slice(0, 80));
                             }
                             await loadExceptions();
@@ -1420,6 +1523,11 @@ function App() {
       {guardrailJson && (
         <div className="card" style={{ marginTop: 16, borderWidth: 3, borderColor: 'var(--accent)' }} id="guardrail-card">
           <h3>🛡️ GUARDRAIL SELF-TEST — AI HALLUCINATION CAUGHT <span>POST /demo/guardrail → validateGrounding() on real bundle</span></h3>
+          {guardrailJson.used_real_exception && (
+            <div className="muted" style={{ marginBottom: 8, fontWeight: 700, color: 'var(--accent)' }}>
+              ⚡ Driven by <b>real pending exception</b> {guardrailJson.exception_id} — type {guardrailJson.exception_type}, status {guardrailJson.exception_status}, impact ₹{(guardrailJson.exception_impact / 100).toFixed(2)}
+            </div>
+          )}
           <div style={{ fontWeight: 800, fontSize: '11px', marginBottom: 8 }}>
             ALLOWED EVIDENCE IDS (from DB bundle):{' '}
             {guardrailJson.allowed_evidence_ids?.length ? (
@@ -1482,6 +1590,13 @@ function App() {
       <div className="muted" style={{ marginTop: 16, borderTop: '3px solid var(--ink)', paddingTop: 10, display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
         <span>We did not build unnecessary complexity. One ledger proves the gap.</span>
         <span><code>POST /events</code> <code>GET /timeline</code> <code>GET /exceptions</code> <code>POST /reconcile</code> <code>POST /investigate</code> <code>POST /resolve</code> <code>GET /metrics</code></span>
+      </div>
+
+      <div className="row" style={{ marginTop: 14, justifyContent: 'center', gap: 8, flexWrap: 'wrap' }}>
+        <span className="badge info" style={{ fontSize: '11px', padding: '5px 10px' }}>🐹 Go 1.22</span>
+        <span className="badge info" style={{ fontSize: '11px', padding: '5px 10px' }}>🐘 Postgres 16</span>
+        <span className="badge" style={{ fontSize: '11px', padding: '5px 10px', background: 'var(--ink)', color: '#fff' }}>Stack: Go + Postgres</span>
+        <span className="badge ok" style={{ fontSize: '11px', padding: '5px 10px' }}>Deterministic core • AI reads-only</span>
       </div>
 
     </div>

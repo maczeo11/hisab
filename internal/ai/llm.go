@@ -369,3 +369,85 @@ func CheckGrounding(b EvidenceBundle, inv Investigation) error {
 	return validateInvestigationGuardrails(b, inv)
 }
 
+// QueryIntent is the structured filter the LLM (or keyword fallback) emits for a
+// natural-language reconcile question. Execution always happens in Go against the
+// DB — the model never writes or runs SQL.
+type QueryIntent struct {
+	Type        string   `json:"type"`         // MISSING_SETTLEMENT | AMOUNT_MISMATCH | ""
+	Status      string   `json:"status"`       // OPEN | ESCALATED | RESOLVED | ""
+	MinImpact   int64    `json:"min_impact"`   // paise; 0 = no threshold
+	Keywords    []string `json:"keywords"`     // substring tokens for payment_id / reason
+	SummaryHint string   `json:"summary_hint"` // optional free-text summary style
+}
+
+var querySystemPrompt = `You are the intent parser for a payment reconciliation ledger assistant.
+You receive a user's natural-language question about financial exceptions (payment discrepancies).
+Convert it into a STRICT JSON filter spec. You do NOT have database access and you MUST NOT write SQL.
+Return ONLY JSON of shape:
+{"type": string, "status": string, "min_impact": int, "keywords": string[], "summary_hint": string}
+Rules:
+- type: one of "MISSING_SETTLEMENT", "AMOUNT_MISMATCH", or "" for any.
+- status: one of "OPEN", "ESCALATED", "RESOLVED", or "" for any.
+- min_impact: minimum financial impact in paise (100 paise = 1 rupee). Interpret "10 lakh" => 100000000, "5 lakh" => 50000000, "1 lakh" => 10000000, "10 thousand" => 1000000. Use 0 if no threshold.
+- keywords: lower-case tokens to substring-match against payment id or reason (e.g. ["duplicate"]). Empty array if none.
+- summary_hint: a short phrase describing how to summarize the result, else "".
+Examples:
+"Show gaps over 10 lakh" => {"type":"","status":"","min_impact":100000000,"keywords":[],"summary_hint":"high value gaps"}
+"Missing settlements" => {"type":"MISSING_SETTLEMENT","status":"","min_impact":0,"keywords":[],"summary_hint":""}
+"Open unresolved mismatches" => {"type":"AMOUNT_MISMATCH","status":"OPEN","min_impact":0,"keywords":[],"summary_hint":""}
+"Total at risk" => {"type":"","status":"","min_impact":0,"keywords":[],"summary_hint":"total"}
+Return ONLY JSON, no markdown, no extra text.`
+
+// ParseQueryIntent asks the LLM to turn a free-text question into a QueryIntent.
+func (l *LLMInvestigator) ParseQueryIntent(ctx context.Context, query string) (QueryIntent, error) {
+	if err := rateLimit(); err != nil {
+		return QueryIntent{}, err
+	}
+	reqBody := llmRequest{
+		Model:       l.Model,
+		Temperature: 0.0,
+		Messages: []message{
+			{Role: "system", Content: querySystemPrompt},
+			{Role: "user", Content: query},
+		},
+		ResponseFormat: &struct{ Type string `json:"type"` }{Type: "json_object"},
+	}
+	bodyBytes, _ := json.Marshal(reqBody)
+	httpReq, err := http.NewRequestWithContext(ctx, "POST", l.BaseURL+"/chat/completions", bytes.NewReader(bodyBytes))
+	if err != nil {
+		return QueryIntent{}, err
+	}
+	httpReq.Header.Set("Content-Type", "application/json")
+	httpReq.Header.Set("Authorization", "Bearer "+l.APIKey)
+	if strings.Contains(l.BaseURL, "openrouter") {
+		httpReq.Header.Set("HTTP-Referer", "https://github.com/maczeo11/hisab")
+		httpReq.Header.Set("X-Title", "Hisab — Bound Ledger")
+	}
+	resp, err := l.Client.Do(httpReq)
+	if err != nil {
+		return QueryIntent{}, err
+	}
+	defer resp.Body.Close()
+	respBytes, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode != 200 {
+		return QueryIntent{}, fmt.Errorf("llm %d: %s", resp.StatusCode, string(respBytes))
+	}
+	var lr llmResponse
+	if err := json.Unmarshal(respBytes, &lr); err != nil {
+		return QueryIntent{}, err
+	}
+	if len(lr.Choices) == 0 {
+		return QueryIntent{}, fmt.Errorf("no choices")
+	}
+	content := strings.TrimSpace(lr.Choices[0].Message.Content)
+	content = strings.TrimPrefix(content, "```json")
+	content = strings.TrimPrefix(content, "```")
+	content = strings.TrimSuffix(content, "```")
+	content = strings.TrimSpace(content)
+	var intent QueryIntent
+	if err := json.Unmarshal([]byte(content), &intent); err != nil {
+		return QueryIntent{}, err
+	}
+	return intent, nil
+}
+

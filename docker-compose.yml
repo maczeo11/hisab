@@ -1,6 +1,11 @@
+# HISAB — Payment State Controller
+# Stack: Go (cmd/server) + Postgres 16 — deterministic core owns financial truth.
+# AI reads evidence bundles only; never writes to payments/settlements.
 services:
   postgres:
     image: postgres:16-alpine
+    labels:
+      app.hisab.stack: "go+postgres"
     environment:
       POSTGRES_USER: hisab
       POSTGRES_PASSWORD: hisab
@@ -39,6 +44,8 @@ services:
 
   app:
     build: .
+    labels:
+      app.hisab.stack: "go+postgres"
     depends_on:
       postgres:
         condition: service_healthy
@@ -47,7 +54,7 @@ services:
     environment:
       DATABASE_URL: postgres://hisab:hisab@postgres:5432/hisab?sslmode=disable
       PORT: 8080
-      LLM_PROVIDER: ${LLM_PROVIDER:-mock}
+      LLM_PROVIDER: ${LLM_PROVIDER:-}
       LLM_API_KEY: ${LLM_API_KEY:-}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       LLM_BASE_URL: ${LLM_BASE_URL:-https://api.openai.com/v1}

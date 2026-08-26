@@ -254,6 +254,40 @@ func (s *Server) handleGuardrailDemo(w http.ResponseWriter, r *http.Request) {
 	}
 	_ = json.NewDecoder(r.Body).Decode(&req)
 	id := strings.TrimSpace(req.PaymentID)
+
+	// Resolve a REAL pending exception to drive the scenario instead of a
+	// hardcoded payment id. Prefer an OPEN/ESCALATED exception, fall back to
+	// the first pending issue we can find.
+	var realExc *store.Exception
+	if excs, err := s.Store.ListExceptions(r.Context()); err == nil {
+		if id != "" {
+			for i := range excs {
+				if excs[i].PaymentID != id {
+					continue
+				}
+				if excs[i].Status == "OPEN" || excs[i].Status == "ESCALATED" {
+					realExc = &excs[i]
+					break
+				}
+				if realExc == nil {
+					realExc = &excs[i]
+				}
+			}
+		} else {
+			for i := range excs {
+				if excs[i].Status == "OPEN" || excs[i].Status == "ESCALATED" {
+					realExc = &excs[i]
+					break
+				}
+			}
+			if realExc == nil && len(excs) > 0 {
+				realExc = &excs[0]
+			}
+		}
+	}
+	if id == "" && realExc != nil {
+		id = realExc.PaymentID
+	}
 	if id == "" {
 		id = "PAY-1001"
 	}
@@ -320,10 +354,29 @@ func (s *Server) handleGuardrailDemo(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	// Enrich the bundle with the real exception's grounded evidence ids and
+	// impact so the demo reflects an actual pending issue.
+	if realExc != nil {
+		bundle.Exception = realExc.ExceptionID
+		if len(realExc.EvidenceIDs) > 0 {
+			bundle.Events = append(bundle.Events, realExc.EvidenceIDs...)
+		}
+		if realExc.FinancialImpact > 0 {
+			bundle.Amount = realExc.FinancialImpact
+		}
+	}
+
+	// Simulate a realistic AI attempt on the REAL issue, but citing the
+	// payment id (not a bundle E/S/L key) — the guardrail must reject this.
+	excType, excReason := "MISSING_SETTLEMENT", "settlement receipt missing for captured payment"
+	if realExc != nil {
+		excType = firstNonEmpty(realExc.Type, excType)
+		excReason = firstNonEmpty(realExc.Reason, excReason)
+	}
 	hallucinated := ai.Investigation{
-		Finding:           "MISSING_SETTLEMENT",
+		Finding:           excType,
 		FinancialImpact:   bundle.Amount,
-		LikelyCause:       "settlement receipt missing for captured payment",
+		LikelyCause:       excReason,
 		Evidence:          []string{bundle.PaymentID},
 		Confidence:        "HIGH",
 		CanAutoResolve:    false,
@@ -335,9 +388,10 @@ func (s *Server) handleGuardrailDemo(w http.ResponseWriter, r *http.Request) {
 	allowed := append([]string{}, bundle.Events...)
 	allowed = append(allowed, bundle.Settlements...)
 	allowed = append(allowed, bundle.LedgerIDs...)
+	allowed = dedupe(allowed)
 
 	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(map[string]any{
+	resp := map[string]any{
 		"demo":                  "guardrail_self_test",
 		"payment_id":           bundle.PaymentID,
 		"allowed_evidence_ids": allowed,
@@ -345,7 +399,15 @@ func (s *Server) handleGuardrailDemo(w http.ResponseWriter, r *http.Request) {
 		"guardrail_passed":     groundErr == nil,
 		"guardrail_reason":     errMsg(groundErr),
 		"fallback":             grounded,
-	})
+		"used_real_exception":  realExc != nil,
+	}
+	if realExc != nil {
+		resp["exception_id"] = realExc.ExceptionID
+		resp["exception_type"] = realExc.Type
+		resp["exception_status"] = realExc.Status
+		resp["exception_impact"] = realExc.FinancialImpact
+	}
+	json.NewEncoder(w).Encode(resp)
 }
 
 func errMsg(e error) string {
@@ -353,6 +415,27 @@ func errMsg(e error) string {
 		return ""
 	}
 	return e.Error()
+}
+
+func firstNonEmpty(vals ...string) string {
+	for _, v := range vals {
+		if strings.TrimSpace(v) != "" {
+			return v
+		}
+	}
+	return ""
+}
+
+func dedupe(in []string) []string {
+	seen := map[string]bool{}
+	out := make([]string, 0, len(in))
+	for _, v := range in {
+		if !seen[v] {
+			seen[v] = true
+			out = append(out, v)
+		}
+	}
+	return out
 }
 
 func (s *Server) handleInvestigate(w http.ResponseWriter, r *http.Request) {
@@ -439,63 +522,92 @@ type queryResp struct {
 	Exceptions    []store.Exception `json:"exceptions"`
 	ExecutionTime string            `json:"execution_time"`
 	Source        string            `json:"source"`
+	Intent        ai.QueryIntent    `json:"intent"`
+	Parser        string            `json:"parser"`
 }
 
-func (s *Server) handleQuery(w http.ResponseWriter, r *http.Request) {
-	start := time.Now()
+// keywordIntent is the deterministic fallback intent parser (no LLM required).
+func keywordIntent(q string) ai.QueryIntent {
+	it := ai.QueryIntent{}
+	switch {
+	case strings.Contains(q, "10 lakh"), strings.Contains(q, "10l"), strings.Contains(q, "14.5"), strings.Contains(q, "14 lakh"), strings.Contains(q, "15 lakh"), strings.Contains(q, "1000000"):
+		it.MinImpact = 100000000
+	case strings.Contains(q, "5 lakh"), strings.Contains(q, "5l"), strings.Contains(q, "500000"):
+		it.MinImpact = 50000000
+	case strings.Contains(q, "1 lakh"), strings.Contains(q, "1l"), strings.Contains(q, "100000"):
+		it.MinImpact = 10000000
+	}
+	if strings.Contains(q, "missing") {
+		it.Type = "MISSING_SETTLEMENT"
+	}
+	if strings.Contains(q, "mismatch") || strings.Contains(q, "variance") {
+		it.Type = "AMOUNT_MISMATCH"
+	}
+	if strings.Contains(q, "open") || strings.Contains(q, "unresolved") {
+		it.Status = "OPEN"
+	}
+	if strings.Contains(q, "duplicate") {
+		it.Keywords = append(it.Keywords, "duplicate")
+	}
+	return it
+}
+
+func (s *Server) handleQuery(w http.ResponseWriter, r *http.Request) {	start := time.Now()
 	var req queryReq
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		http.Error(w, "invalid json: "+err.Error(), 400)
 		return
 	}
 
-	q := strings.ToLower(strings.TrimSpace(req.Query))
+	q := strings.TrimSpace(req.Query)
 	list, err := s.Store.ListExceptions(r.Context())
 	if err != nil {
 		http.Error(w, err.Error(), 500)
 		return
 	}
 
-	var matched []store.Exception
-	var totalImpact int64
-
-	// Safe Intent Parser (Read-only, no arbitrary SQL execution)
-	var minImpact int64 = 0
-	if strings.Contains(q, "10 lakh") || strings.Contains(q, "10l") || strings.Contains(q, "14.5") || strings.Contains(q, "14 lakh") || strings.Contains(q, "15 lakh") || strings.Contains(q, "1000000") {
-		minImpact = 100000000 // > 10 lakh paise (₹10,00,000)
-	} else if strings.Contains(q, "5 lakh") || strings.Contains(q, "5l") || strings.Contains(q, "500000") {
-		minImpact = 50000000 // > 5 lakh paise (₹5,00,000)
-	} else if strings.Contains(q, "1 lakh") || strings.Contains(q, "1l") || strings.Contains(q, "100000") {
-		minImpact = 10000000 // > 1 lakh paise (₹1,00,000)
+	// Intent parser: prefer the LLM when configured; fall back to the
+	// deterministic keyword parser. The LLM only emits a structured filter —
+	// execution is always done in Go against the DB (no arbitrary SQL).
+	intent := keywordIntent(strings.ToLower(q))
+	parser := "keyword"
+	if llm, ok := s.Investigator.(*ai.LLMInvestigator); ok {
+		if parsed, perr := llm.ParseQueryIntent(r.Context(), q); perr == nil {
+			intent = parsed
+			parser = "llm"
+		}
 	}
 
-	for _, e := range list {
-		isMatch := false
-		if minImpact > 0 {
-			if e.FinancialImpact >= minImpact {
-				isMatch = true
+	matches := func(e store.Exception) bool {
+		if intent.Type != "" && e.Type != intent.Type {
+			return false
+		}
+		if intent.Status != "" && e.Status != intent.Status {
+			return false
+		}
+		if intent.MinImpact > 0 && e.FinancialImpact < intent.MinImpact {
+			return false
+		}
+		if len(intent.Keywords) > 0 {
+			hay := strings.ToLower(e.PaymentID + " " + e.Reason)
+			hit := false
+			for _, k := range intent.Keywords {
+				if k != "" && strings.Contains(hay, strings.ToLower(k)) {
+					hit = true
+					break
+				}
 			}
-		} else if strings.Contains(q, "missing") {
-			if e.Type == "MISSING_SETTLEMENT" {
-				isMatch = true
-			}
-		} else if strings.Contains(q, "mismatch") || strings.Contains(q, "variance") {
-			if e.Type == "AMOUNT_MISMATCH" {
-				isMatch = true
-			}
-		} else if strings.Contains(q, "open") || strings.Contains(q, "unresolved") {
-			if e.Status == "OPEN" {
-				isMatch = true
-			}
-		} else if strings.Contains(q, "total") || strings.Contains(q, "at risk") || strings.Contains(q, "all") || q == "" {
-			isMatch = true
-		} else {
-			if strings.Contains(strings.ToLower(e.PaymentID), q) || strings.Contains(strings.ToLower(e.Reason), q) {
-				isMatch = true
+			if !hit {
+				return false
 			}
 		}
+		return true
+	}
 
-		if isMatch {
+	var matched []store.Exception
+	var totalImpact int64
+	for _, e := range list {
+		if matches(e) {
 			matched = append(matched, e)
 			totalImpact += e.FinancialImpact
 		}
@@ -516,6 +628,8 @@ func (s *Server) handleQuery(w http.ResponseWriter, r *http.Request) {
 		Exceptions:    matched,
 		ExecutionTime: fmt.Sprintf("%dms", time.Since(start).Milliseconds()),
 		Source:        "PostgreSQL 16 (Durable Double-Entry Truth)",
+		Intent:        intent,
+		Parser:        parser,
 	}
 
 	w.Header().Set("Content-Type", "application/json")

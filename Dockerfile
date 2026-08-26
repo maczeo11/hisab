@@ -1,3 +1,6 @@
+# HISAB — Payment State Controller
+# Stack: Go 1.22 (cmd/server) + Postgres 16.
+# Deterministic core owns all financial mutation; AI layer only reads evidence.
 FROM golang:alpine AS build
 WORKDIR /app
 COPY go.mod go.sum ./

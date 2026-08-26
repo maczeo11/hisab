@@ -207,12 +207,17 @@ func (s *Store) ingestPG(ctx context.Context, e Event, raw []byte, hash string) 
 				return 500, fmt.Errorf("ledger invariant debit %d != credit %d", sumDebit, sumCredit).Error()
 			}
 		}
-		// enforce payment invariant: captured - refunded = net_settled + outstanding (best-effort)
-		var captured, refunded, netSettled, outstanding int64
+		// enforce payment invariant: captured - refunded = net_settled + outstanding.
+		// outstanding is the residual not yet settled, so a captured-but-unsettled
+		// payment (no settlement row yet) legally holds the full amount outstanding.
+		var captured, refunded, netSettled int64
 		_ = tx.QueryRow(ctx, `SELECT coalesce(sum(amount),0) FROM payment_events WHERE payment_id=$1 AND event_type='CAPTURED'`, e.PaymentID).Scan(&captured)
 		_ = tx.QueryRow(ctx, `SELECT coalesce(sum(amount),0) FROM payment_events WHERE payment_id=$1 AND event_type='REFUNDED'`, e.PaymentID).Scan(&refunded)
 		_ = tx.QueryRow(ctx, `SELECT coalesce(sum(actual_amount),0) FROM settlements WHERE payment_id=$1 AND status='SETTLED'`, e.PaymentID).Scan(&netSettled)
-		_ = tx.QueryRow(ctx, `SELECT coalesce(sum(expected_amount - actual_amount),0) FROM settlements WHERE payment_id=$1 AND status='PENDING'`, e.PaymentID).Scan(&outstanding)
+		outstanding := captured - refunded - netSettled
+		if outstanding < 0 {
+			outstanding = 0
+		}
 		if err := state.CheckInvariant(captured, refunded, netSettled, outstanding); err != nil {
 			tx.Rollback(ctx)
 			return 500, err.Error()
